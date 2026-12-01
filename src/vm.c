@@ -23,6 +23,11 @@
 #include <setjmp.h>
 #include <assert.h>
 #include <SDL.h> // for system.MsgBox
+#ifdef __EMSCRIPTEN__
+#include <pthread.h>
+#include <emscripten.h>
+#include "retrom_host.h"
+#endif
 
 #include "system4.h"
 #include "system4/ain.h"
@@ -559,7 +564,11 @@ static void system_call(enum syscall_code code)
 	case SYS_MSGBOX: {
 		struct string *str = stack_peek_string(0);
 		char *utf = sjis2utf(str->text, str->size);
+#ifdef __EMSCRIPTEN__
+		retrom_show_dialog(RETROM_DIALOG_INFO, "xsystem4", utf);
+#else
 		SDL_ShowSimpleMessageBox(0, "xsystem4", utf, NULL);
+#endif
 		free(utf);
 		// XXX: caller S_POPs
 		break;
@@ -569,6 +578,9 @@ static void system_call(enum syscall_code code)
 		struct string *str = stack_peek_string(0);
 		char *utf = sjis2utf(str->text, str->size);
 
+#ifdef __EMSCRIPTEN__
+		result = retrom_show_dialog(RETROM_DIALOG_OK_CANCEL, "xsystem4", utf);
+#else
 		const SDL_MessageBoxData mbox = {
 			SDL_MESSAGEBOX_INFORMATION,
 			NULL,
@@ -581,6 +593,7 @@ static void system_call(enum syscall_code code)
 		if (SDL_ShowMessageBox(&mbox, &result)) {
 			WARNING("Error displaying message box");
 		}
+#endif
 		free(utf);
 		heap_unref(stack_pop().i);
 		stack_push(result);
@@ -652,6 +665,9 @@ static void system_call(enum syscall_code code)
 		struct string *str = stack_peek_string(0);
 		char *utf = sjis2utf(str->text, str->size);
 		sys_warning("*GAME ERROR*: %s\n", utf);
+#ifdef __EMSCRIPTEN__
+		result = retrom_show_dialog(RETROM_DIALOG_STOP_CONTINUE, "Game Error", utf);
+#else
 		const SDL_MessageBoxData mbox = {
 			SDL_MESSAGEBOX_ERROR,
 			NULL,
@@ -664,6 +680,7 @@ static void system_call(enum syscall_code code)
 		if (SDL_ShowMessageBox(&mbox, &result)) {
 			WARNING("Error displaying message box");
 		}
+#endif
 		free(utf);
 		if (result == 1) {
 			// stop execution
@@ -2539,6 +2556,9 @@ _Noreturn void _vm_error(const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
+#ifdef __EMSCRIPTEN__
+	sys_verror(fmt, ap);
+#else
 	sys_vwarning(fmt, ap);
 	va_end(ap);
 	sys_warning("at %s (0x%X) in:\n", current_instruction_name(), instr_ptr);
@@ -2551,6 +2571,7 @@ _Noreturn void _vm_error(const char *fmt, ...)
 
 	dbg_repl(DBG_STOP_ERROR, msg);
 	sys_exit(1);
+#endif
 }
 
 int vm_time(void)
@@ -2560,11 +2581,22 @@ int vm_time(void)
 
 void vm_sleep(int ms)
 {
+#ifdef __EMSCRIPTEN__
+	retrom_sleep_ms(ms);
+	if (retrom_is_shutting_down()) {
+		vm_exit(0);
+	}
+#else
 	SDL_Delay(ms);
+#endif
 }
 
 _Noreturn void vm_exit(int code)
 {
+#ifdef __EMSCRIPTEN__
+	retrom_notify_exit(code);
+	pthread_exit(NULL);
+#endif
 	vm_free();
 #ifdef DEBUG_HEAP
 	for (size_t i = 0; i < heap_size; i++) {

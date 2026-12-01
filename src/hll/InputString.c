@@ -15,6 +15,9 @@
  */
 
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "system4.h"
 #include "system4/ain.h"
@@ -26,6 +29,121 @@
 #include "gfx/gfx.h"
 #include "hll.h"
 #include "input.h"
+
+#ifdef __EMSCRIPTEN__
+
+static bool get_result_string_clears;
+
+static void InputString_ClearResultString(void)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.SetResultString('');
+	});
+}
+
+static struct string *InputString_GetResultString(void)
+{
+	char *utf8 = MAIN_THREAD_EM_ASM_PTR({
+		if (!Module.shell || !Module.shell.input)
+			return 0;
+		const s = Module.shell.input.GetResultString();
+		if ($0)
+			Module.shell.input.SetResultString('');
+		return s ? stringToNewUTF8(s) : 0;
+	}, get_result_string_clears);
+	if (!utf8)
+		return string_ref(&EMPTY_STRING);
+	char *sjis = utf2sjis(utf8, 0);
+	struct string *str = cstr_to_string(sjis);
+	free(sjis);
+	free(utf8);
+	return str;
+}
+
+static void InputString_SetResultString(struct string *s)
+{
+	char *utf8 = sjis2utf(s->text, s->size);
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.SetResultString(UTF8ToString($0));
+	}, utf8);
+	free(utf8);
+}
+
+static void InputString_SetFont(int size, struct string *name, int weight)
+{
+	char *font_name = sjis2utf(name->text, name->size);
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.SetFont($0, UTF8ToString($1), $2);
+	}, size, font_name, weight);
+	free(font_name);
+}
+
+static void InputString_SetPos(int x, int y)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.SetPos($0, $1);
+	}, x, y);
+}
+
+static void InputString_Begin(void)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.Begin();
+	});
+}
+
+static void InputString_End(void)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.End();
+	});
+}
+
+static void handle_input(const char *text)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.addText(UTF8ToString($0));
+	}, text);
+}
+
+static void InputString_OpenIME(void)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.OpenIME();
+	});
+	register_input_handler(handle_input);
+	SDL_StartTextInput();
+}
+
+static void InputString_CloseIME(void)
+{
+	MAIN_THREAD_EM_ASM({
+		if (Module.shell && Module.shell.input)
+			Module.shell.input.CloseIME();
+	});
+	SDL_StopTextInput();
+	clear_input_handler();
+}
+
+static bool InputString_Inputs(void)
+{
+	return false;
+}
+
+static bool InputString_Converts(void)
+{
+	return false;
+}
+
+#else /* !__EMSCRIPTEN__ */
 
 static int font_size;
 static int font_weight;
@@ -128,6 +246,8 @@ static bool InputString_Converts(void)
 {
 	return has_editing_text;
 }
+
+#endif /* __EMSCRIPTEN__ */
 
 static void InputString_PreLink(void)
 {

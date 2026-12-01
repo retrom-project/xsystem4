@@ -21,6 +21,11 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#include "retrom_host.h"
+#endif
 
 #include "system4.h"
 #include "system4/cg.h"
@@ -178,12 +183,23 @@ static int gl_initialize(void)
 
 static void set_window_title(void)
 {
+#ifdef __EMSCRIPTEN__
+	char *game_name = sjis2utf(config.game_name, 0);
+	MAIN_THREAD_ASYNC_EM_ASM({
+		const name = UTF8ToString($0);
+		_free($0);
+		if (Module.shell && Module.shell.set_title) {
+			Module.shell.set_title(name);
+		}
+	}, game_name);
+#else
 	char title[1024] = { [1023] = 0 };
 	char *game_name = sjis2utf(config.game_name, 0);
 	snprintf(title, 1023, "%s - XSystem4", game_name);
 	free(game_name);
 
 	SDL_SetWindowTitle(sdl.window, title);
+#endif
 }
 
 static bool gfx_initialized = false;
@@ -194,7 +210,7 @@ static bool gfx_initialized = false;
  */
 static void init_window_size(void)
 {
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 	int display_id = SDL_GetWindowDisplayIndex(sdl.window);
 	if (display_id < 0)
 		return;
@@ -226,7 +242,11 @@ int gfx_init(void)
 	if (gfx_initialized)
 		return true;
 
+#ifdef __EMSCRIPTEN__
+	uint32_t flags = SDL_INIT_VIDEO;
+#else
 	uint32_t flags = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
+#endif
 	if (config.joypad)
 		flags |= SDL_INIT_GAMECONTROLLER;
 	if (SDL_Init(flags) < 0)
@@ -317,6 +337,9 @@ void gfx_set_window_logical_size(int w, int h)
 	world_view_transform[1][1] = 2.0 / h;
 	gfx_update_screen_scale();
 	main_surface_init(w, h);
+#ifdef __EMSCRIPTEN__
+	retrom_notify_size(w, h);
+#endif
 }
 
 bool gfx_set_fullscreen(bool enable)
@@ -342,7 +365,11 @@ void gfx_toggle_fullscreen(void)
 void gfx_update_screen_scale(void)
 {
 	int display_w, display_h;
+#ifdef __EMSCRIPTEN__
+	SDL_GetWindowSize(sdl.window, &display_w, &display_h);
+#else
 	SDL_GL_GetDrawableSize(sdl.window, &display_w, &display_h);
+#endif
 
 	if (display_w * sdl.h == display_h * sdl.w) {
 		// The aspect ratios are the same, just scale appropriately.
@@ -442,11 +469,17 @@ void gfx_swap(void)
 	};
 	gfx_render(&job);
 
+#ifdef __EMSCRIPTEN__
+	emscripten_webgl_commit_frame();
+#endif
 	SDL_GL_SwapWindow(sdl.window);
 	glBindFramebuffer(GL_FRAMEBUFFER, main_surface_fb);
 	glViewport(0, 0, sdl.w, sdl.h);
 
 	gfx_update_frame_rate_counter();
+#ifdef __EMSCRIPTEN__
+	retrom_on_frame_presented();
+#endif
 }
 
 void gfx_set_view(struct texture *t)
@@ -689,8 +722,10 @@ GLuint gfx_set_framebuffer(GLenum target, Texture *t, int x, int y, int w, int h
 	glFramebufferTexture2D(target, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->handle, 0);
 	glViewport(x, y, w, h);
 
+#ifndef __EMSCRIPTEN__  // Disable on wasm build for performance
 	if (glCheckFramebufferStatus(target) != GL_FRAMEBUFFER_COMPLETE)
 		ERROR("Incomplete framebuffer");
+#endif
 	return fbo;
 }
 
@@ -754,3 +789,36 @@ int gfx_save_texture(Texture *t, const char *path, enum cg_type format)
 	free(pixels);
 	return r;
 }
+
+#ifdef __EMSCRIPTEN__
+
+void retrom_capture_main_surface(uint8_t **out_rgba, int *out_w, int *out_h)
+{
+	if (!out_rgba || !out_w || !out_h)
+		return;
+	*out_rgba = NULL;
+	*out_w = 0;
+	*out_h = 0;
+	if (!gfx_initialized || !view || !view->handle || view->w <= 0 || view->h <= 0)
+		return;
+	uint8_t *pixels = gfx_get_pixels(view);
+	if (!pixels)
+		return;
+	*out_rgba = pixels;
+	*out_w = view->w;
+	*out_h = view->h;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void *gfx_get_window_size(void)
+{
+	return &sdl.w;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void *gfx_get_viewport(void)
+{
+	return &sdl.viewport;
+}
+
+#endif

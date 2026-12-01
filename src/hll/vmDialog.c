@@ -20,15 +20,22 @@
 #include "system4/utfsjis.h"
 
 #include "hll.h"
+#ifdef __EMSCRIPTEN__
+#include "../retrom_host.h"
+#endif
 
 HLL_QUIET_UNIMPLEMENTED( , void, vmDialog, Init, void *imainsystem);
 
 static int vmDialog_MsgBox(struct string *t_string, struct string *string, int type, possibly_unused int default_button)
 {
-	uint32_t flags = (type == 4) ? SDL_MESSAGEBOX_ERROR : 0;
 	char *title = sjis2utf(t_string->text, 0);
 	char *message = sjis2utf(string->text, 0);
+#ifdef __EMSCRIPTEN__
+	retrom_show_dialog(type == 4 ? RETROM_DIALOG_ERROR : RETROM_DIALOG_INFO, title, message);
+#else
+	uint32_t flags = (type == 4) ? SDL_MESSAGEBOX_ERROR : 0;
 	SDL_ShowSimpleMessageBox(flags, title, message, NULL);
+#endif
 	free(message);
 	free(title);
 	return 1;

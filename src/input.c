@@ -26,6 +26,10 @@
 #include "vm.h"
 #include "xsystem4.h"
 #include "debugger.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "retrom_host.h"
+#endif
 
 #ifndef M_PI
 #define M_PI (3.14159265358979323846)
@@ -634,6 +638,20 @@ void handle_window_events(void)
 
 void handle_events(void)
 {
+#ifdef __EMSCRIPTEN__
+	if (retrom_check_pause_or_shutdown()) {
+		vm_exit(0);
+	}
+	{
+		static uint32_t last_yield_ms = 0;
+		uint32_t now = SDL_GetTicks();
+		if (now - last_yield_ms >= 16) {
+			SDL_Delay(1);
+			last_yield_ms = SDL_GetTicks();
+		}
+	}
+#endif
+
 	fire_deferred_events();
 
 	SDL_Event e;
@@ -651,13 +669,16 @@ void handle_events(void)
 		case SDL_KEYDOWN:
 			if (e.key.keysym.scancode == SDL_SCANCODE_F9) {
 				vm_stack_trace();
-			} else if (e.key.keysym.scancode == SDL_SCANCODE_F11) {
+			}
+#ifndef __EMSCRIPTEN__
+			else if (e.key.keysym.scancode == SDL_SCANCODE_F11) {
 				gfx_toggle_fullscreen();
 			} else if (e.key.keysym.scancode == SDL_SCANCODE_S) {
 				if (e.key.keysym.mod & (KMOD_LALT | KMOD_RALT)) {
 					screenshot_save();
 				}
 			}
+#endif
 			// fallthrough
 		case SDL_KEYUP:
 #ifdef __ANDROID__
@@ -673,6 +694,10 @@ void handle_events(void)
 				key_event(&e.key, e.type == SDL_KEYDOWN);
 			}
 #else
+#ifdef __EMSCRIPTEN__
+			if (retrom_is_ime_compositing())
+				break;
+#endif
 			key_event(&e.key, e.type == SDL_KEYDOWN);
 #endif
 			break;

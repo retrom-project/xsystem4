@@ -78,6 +78,18 @@ struct asset_manager_afa {
 };
 
 static struct asset_manager *assets[ASSET_TYPE_MAX] = {0};
+static char *nspic_dir = NULL;
+
+static char *find_loose_cg_path(int id)
+{
+	if (!nspic_dir || id < 0)
+		return NULL;
+	char buf[PATH_MAX];
+	snprintf(buf, sizeof(buf), "%s/cg%d.QNT", nspic_dir, id);
+	if (file_exists(buf))
+		return strdup(buf);
+	return path_get_icase(buf);
+}
 
 bool asset_manager_load_archive(enum asset_type type, const char *archive_name)
 {
@@ -93,6 +105,13 @@ bool asset_manager_load_archive(enum asset_type type, const char *archive_name)
 
 bool asset_exists(enum asset_type type, int id)
 {
+	if (type == ASSET_CG) {
+		char *loose = find_loose_cg_path(id);
+		if (loose) {
+			free(loose);
+			return true;
+		}
+	}
 	if (!assets[type])
 		return false;
 	return assets[type]->exists_by_id(assets[type], id);
@@ -125,6 +144,13 @@ struct archive_data *asset_get_by_name(enum asset_type type, const char *name, i
 
 struct cg *asset_cg_load(int id)
 {
+	char *loose = find_loose_cg_path(id);
+	if (loose) {
+		struct cg *cg = cg_load_file(loose);
+		free(loose);
+		if (cg)
+			return cg;
+	}
 	struct archive_data *data = asset_get(ASSET_CG, id);
 	if (!data)
 		return NULL;
@@ -145,6 +171,19 @@ struct cg *asset_cg_load_by_name(const char *name, int *id_out)
 
 bool asset_cg_get_metrics(int id, struct cg_metrics *metrics)
 {
+	char *loose = find_loose_cg_path(id);
+	if (loose) {
+		size_t size = 0;
+		uint8_t *buf = file_read(loose, &size);
+		free(loose);
+		if (buf) {
+			struct archive_data tmp = { .data = buf, .size = size };
+			bool ok = cg_get_metrics_data(&tmp, metrics);
+			free(buf);
+			if (ok)
+				return true;
+		}
+	}
 	struct archive_data *data = asset_get(ASSET_CG, id);
 	if (!data)
 		return false;
@@ -318,32 +357,28 @@ static char *get_base_name(const char *ain_filename)
 	return path;
 }
 
-void asset_manager_init(void)
+static int scan_archives_for_base(const char *base,
+	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX],
+	int ald_count[ASSET_TYPE_MAX],
+	char *afa_filenames[ASSET_TYPE_MAX])
 {
-	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX] = {0};
-	int ald_count[ASSET_TYPE_MAX] = {0};
-	char *afa_filenames[ASSET_TYPE_MAX] = {0};
-
-	UDIR *dir;
-	char *d_name;
-
-	if (!(dir = opendir_utf8(config.game_dir))) {
+	UDIR *dir = opendir_utf8(config.game_dir);
+	if (!dir) {
 		ERROR("Failed to open directory: %s", display_utf0(config.game_dir));
 	}
 
-	char *base = get_base_name(config.ain_filename);
 	size_t base_len = strlen(base);
+	int found = 0;
+	char *d_name;
 
-	// get ALD filenames
 	while ((d_name = readdir_utf8(dir))) {
-		// archive filename must begin with ain filename
 		if (strncasecmp(base, d_name, base_len))
 			goto loop_next;
 		const char *ext = file_extension(d_name);
 		if (!ext)
 			goto loop_next;
 		if (!strcasecmp(ext, "ald")) {
-			int dno = toupper(d_name[base_len+1]) - 'A';
+			int dno = toupper((unsigned char)d_name[base_len+1]) - 'A';
 			if (dno < 0 || dno >= ALD_FILEMAX) {
 				WARNING("Invalid ALD index: %s", display_utf0(d_name));
 				goto loop_next;
@@ -354,60 +389,62 @@ void asset_manager_init(void)
 			case 'B':
 				ald_filenames[ASSET_BGM][dno] = path_join(config.game_dir, d_name);
 				ald_count[ASSET_BGM] = max(ald_count[ASSET_BGM], dno+1);
+				found++;
 				break;
 			case 'g':
 			case 'G':
 				ald_filenames[ASSET_CG][dno] = path_join(config.game_dir, d_name);
 				ald_count[ASSET_CG] = max(ald_count[ASSET_CG], dno+1);
+				found++;
 				break;
 			case 'w':
 			case 'W':
 				ald_filenames[ASSET_SOUND][dno] = path_join(config.game_dir, d_name);
 				ald_count[ASSET_SOUND] = max(ald_count[ASSET_SOUND], dno+1);
+				found++;
 				break;
 			case 'd':
 			case 'D':
 				ald_filenames[ASSET_DATA][dno] = path_join(config.game_dir, d_name);
 				ald_count[ASSET_DATA] = max(ald_count[ASSET_DATA], dno+1);
+				found++;
 				break;
 			default:
 				WARNING("Unhandled ALD file: %s", display_utf0(d_name));
 				break;
 			}
 		} else if (!strcasecmp(ext, "bgi")) {
-			if (config.bgi_path) {
-				WARNING("Multiple bgi files");
-				goto loop_next;
-			}
-			config.bgi_path = path_join(config.game_dir, d_name);
+			if (!config.bgi_path)
+				config.bgi_path = path_join(config.game_dir, d_name);
 		} else if (!strcasecmp(ext, "wai")) {
-			if (config.wai_path) {
-				WARNING("Multiple wai files");
-				goto loop_next;
-			}
-			config.wai_path = path_join(config.game_dir, d_name);
+			if (!config.wai_path)
+				config.wai_path = path_join(config.game_dir, d_name);
 		} else if (!strcasecmp(ext, "ex")) {
-			if (config.ex_path) {
-				WARNING("Multiple ex files");
-				goto loop_next;
-			}
-			config.ex_path = path_join(config.game_dir, d_name);
+			if (!config.ex_path)
+				config.ex_path = path_join(config.game_dir, d_name);
 		} else if (!strcasecmp(ext, "afa")) {
 			const char *type = d_name + base_len;
-			if (!strcmp(type, "BA.afa")) {
+			if (!strcasecmp(type, "BA.afa")) {
 				afa_filenames[ASSET_BGM] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "WA.afa") || !strcmp(type, "Sound.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "WA.afa") || !strcasecmp(type, "Sound.afa")) {
 				afa_filenames[ASSET_SOUND] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "Voice.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "Voice.afa")) {
 				afa_filenames[ASSET_VOICE] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "CG.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "CG.afa")) {
 				afa_filenames[ASSET_CG] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "Flat.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "Flat.afa")) {
 				afa_filenames[ASSET_FLAT] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "Pact.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "Pact.afa")) {
 				afa_filenames[ASSET_PACT] = path_join(config.game_dir, d_name);
-			} else if (!strcmp(type, "AFF.afa")) {
+				found++;
+			} else if (!strcasecmp(type, "AFF.afa")) {
 				afa_filenames[ASSET_FLASH] = path_join(config.game_dir, d_name);
+				found++;
 			}
 		} else if (!strcasecmp(ext, "fnl")) {
 			if (!config.fnl_path)
@@ -417,7 +454,125 @@ void asset_manager_init(void)
 		free(d_name);
 	}
 	closedir_utf8(dir);
+	return found;
+}
+
+static char *extract_archive_stem(const char *d_name)
+{
+	const char *ext = file_extension(d_name);
+	if (!ext)
+		return NULL;
+	size_t nlen = strlen(d_name);
+	if (!strcasecmp(ext, "ald") && nlen > 6) {
+		size_t stem_len = nlen - 6; /* <stem><type><vol>.ald */
+		char t = toupper((unsigned char)d_name[stem_len]);
+		char v = toupper((unsigned char)d_name[stem_len + 1]);
+		if ((t == 'B' || t == 'G' || t == 'W' || t == 'D') && v >= 'A' && v <= 'Z') {
+			char *stem = xmalloc(stem_len + 1);
+			memcpy(stem, d_name, stem_len);
+			stem[stem_len] = '\0';
+			return stem;
+		}
+	} else if (!strcasecmp(ext, "afa")) {
+		static const char *const suffixes[] = {
+			"BA.afa", "WA.afa", "Sound.afa", "Voice.afa",
+			"CG.afa", "Flat.afa", "Pact.afa", "AFF.afa"
+		};
+		for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+			size_t slen = strlen(suffixes[i]);
+			if (nlen > slen && !strcasecmp(d_name + nlen - slen, suffixes[i])) {
+				size_t stem_len = nlen - slen;
+				char *stem = xmalloc(stem_len + 1);
+				memcpy(stem, d_name, stem_len);
+				stem[stem_len] = '\0';
+				return stem;
+			}
+		}
+	}
+	return NULL;
+}
+
+static char *discover_fallback_archive_stem(void)
+{
+	UDIR *dir = opendir_utf8(config.game_dir);
+	if (!dir)
+		return NULL;
+
+	struct stem_count {
+		char *stem;
+		int count;
+	} *stems = NULL;
+	size_t nr_stems = 0;
+
+	char *d_name;
+	while ((d_name = readdir_utf8(dir))) {
+		char *stem = extract_archive_stem(d_name);
+		free(d_name);
+		if (!stem)
+			continue;
+		bool matched = false;
+		for (size_t i = 0; i < nr_stems; i++) {
+			if (!strcasecmp(stems[i].stem, stem)) {
+				stems[i].count++;
+				matched = true;
+				break;
+			}
+		}
+		if (!matched) {
+			stems = xrealloc_array(stems, nr_stems, nr_stems + 1, sizeof(*stems));
+			stems[nr_stems].stem = stem;
+			stems[nr_stems].count = 1;
+			nr_stems++;
+		} else {
+			free(stem);
+		}
+	}
+	closedir_utf8(dir);
+
+	char *best = NULL;
+	int best_count = 0;
+	for (size_t i = 0; i < nr_stems; i++) {
+		if (stems[i].count > best_count ||
+		    (stems[i].count == best_count && best && strcmp(stems[i].stem, best) < 0)) {
+			best_count = stems[i].count;
+			best = stems[i].stem;
+		}
+	}
+	char *result = best ? strdup(best) : NULL;
+	for (size_t i = 0; i < nr_stems; i++) {
+		free(stems[i].stem);
+	}
+	free(stems);
+	return result;
+}
+
+void asset_manager_init(void)
+{
+	char *ald_filenames[ASSET_TYPE_MAX][ALD_FILEMAX] = {0};
+	int ald_count[ASSET_TYPE_MAX] = {0};
+	char *afa_filenames[ASSET_TYPE_MAX] = {0};
+
+	free(nspic_dir);
+	nspic_dir = NULL;
+	char *nspic_probe = gamedir_path_icase("NSPic");
+	if (nspic_probe && is_directory(nspic_probe)) {
+		nspic_dir = nspic_probe;
+	} else {
+		free(nspic_probe);
+	}
+
+	char *base = get_base_name(config.ain_filename);
+	int found = scan_archives_for_base(base, ald_filenames, ald_count, afa_filenames);
 	free(base);
+
+	if (found == 0) {
+		char *fallback_stem = discover_fallback_archive_stem();
+		if (fallback_stem) {
+			NOTICE("No archives matched AIN stem; using detected archive stem '%s'", fallback_stem);
+			scan_archives_for_base(fallback_stem, ald_filenames, ald_count, afa_filenames);
+			free(fallback_stem);
+		}
+	}
 
 	// open ALD archives
 	ald_init(ASSET_BGM, ald_filenames[ASSET_BGM], ald_count[ASSET_BGM]);

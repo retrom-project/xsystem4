@@ -49,6 +49,8 @@ ExternalProject_Add(
   URL_HASH SHA1=ba3c0152f14a504018de19c9f62250d8f3351525
   CMAKE_ARGS ${COMMON_CMAKE_ARGS}
              -DENABLE_SHARED=OFF
+             -DENABLE_STATIC=ON
+             -DWITH_SIMD=OFF
 )
 
 ExternalProject_Add(
