@@ -2,7 +2,7 @@
 
 export const maximum = 128 * 1024 * 1024;
 export const systemSyncDelayMs = 30_000;
-const nonProgressPattern = /(?:^|\/)(?:msgskip(?:flag)?\.(?:asd|sav)|key\d+\.dat)$/iu;
+const nonProgressPattern = /(?:^|\/)(?:msgskip(?:flag)?\.(?:asd|sav)|key\d+\.dat|(?:[^/]*_)?sys(?:tem)?\.(?:asd|sav)|config\.(?:asd|sav|dat))$/iu;
 const saveExtensionPattern = /\.(?:rsm|asd|sav|json|dat|qnt|bmp|png)$/iu;
 
 export function savePath(path) {

@@ -15,8 +15,9 @@ test("SaveStore tracks standard and quick saves, ignores MsgSkip alone, and roun
   const store = new SaveStore(scope);
   assert.deepEqual(store.status(), {progress: false, revision: "0", changed: false});
 
-  // MsgSkip alone does not count as progress
+  // MsgSkip and system settings alone do not count as progress
   store.write("MsgSkip.asd", new Uint8Array(128).fill(1));
+  store.write("戦国ランス_Sys.ASD", new Uint8Array(128).fill(2));
   assert.equal(store.status().progress, false);
   assert.throws(() => store.export(), /XSYSTEM4_NO_SAVE/);
 
@@ -31,7 +32,7 @@ test("SaveStore tracks standard and quick saves, ignores MsgSkip alone, and roun
   store.write("QSave.asd", qsave);
   const exported = store.export();
   assert.equal(exported.snapshot.format, "xsystem4-save-files");
-  assert.equal(exported.snapshot.files.length, 3);
+  assert.equal(exported.snapshot.files.length, 4);
 
   store.acknowledge(exported.revision);
   assert.equal(store.status().changed, false);
@@ -39,7 +40,7 @@ test("SaveStore tracks standard and quick saves, ignores MsgSkip alone, and roun
   const restored = new SaveStore(scope, exported.snapshot);
   assert.equal(restored.status().progress, true);
   assert.equal(restored.status().changed, false);
-  assert.equal(restored.entries().length, 3);
+  assert.equal(restored.entries().length, 4);
   assert.deepEqual(
     restored.entries().find(e => e.path === "qsave.asd")?.bytes,
     qsave,
