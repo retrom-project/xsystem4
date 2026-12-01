@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {SaveStore, savePath} from "./save-store.mjs";
 
-test("savePath rejects traversal and control chars", () => {
-  assert.equal(savePath("SaveData001.rsm"), "SaveData001.rsm");
-  assert.equal(savePath("sub/戦国ランス_Sys.ASD"), "sub/戦国ランス_Sys.ASD");
+test("savePath normalizes ASCII case and rejects traversal and control chars", () => {
+  assert.equal(savePath("SaveData001.rsm"), "savedata001.rsm");
+  assert.equal(savePath("sub/戦国ランス_Sys.ASD"), "sub/戦国ランス_sys.asd");
   for (const bad of ["", "../a.rsm", "a/../b.rsm", "a\\b.rsm", "C:a.rsm", "/abs.rsm"]) {
     assert.throws(() => savePath(bad), /XSYSTEM4_SAVE_PATH_INVALID/);
   }
@@ -41,7 +41,7 @@ test("SaveStore tracks standard and quick saves, ignores MsgSkip alone, and roun
   assert.equal(restored.status().changed, false);
   assert.equal(restored.entries().length, 3);
   assert.deepEqual(
-    restored.entries().find(e => e.path === "QSave.asd")?.bytes,
+    restored.entries().find(e => e.path === "qsave.asd")?.bytes,
     qsave,
   );
 });

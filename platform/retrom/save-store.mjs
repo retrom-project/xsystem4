@@ -10,11 +10,12 @@ export function savePath(path) {
       path.split("/").some(part => !part || part === "." || part === "..")) {
     throw new Error("XSYSTEM4_SAVE_PATH_INVALID");
   }
-  return path;
+  // Retrom's file-save codec requires ASCII-lowercase paths; /save WASMFS is case-insensitive.
+  return path.replace(/[A-Z]/g, ch => ch.toLowerCase());
 }
 
 function keyOf(path) {
-  return path.toLowerCase();
+  return path;
 }
 
 function isProgressFile(path, bytes) {
