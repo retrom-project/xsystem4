@@ -289,38 +289,36 @@ export async function create(options) {
       onAbort: (reason) => {
         reportFailure(new Error(`XSYSTEM4_ABORT: ${String(reason)}`));
       },
-      preRun: [
-        (m) => {
-          mod = m;
-          ipcPtr = m._retrom_content_init_shared();
-          dataPtr = m._retrom_content_data_ptr();
+      onRuntimeInitialized: () => {
+        mod = moduleConfig;
+        ipcPtr = mod._retrom_content_init_shared();
+        dataPtr = mod._retrom_content_data_ptr();
 
-          for (const file of files) {
-            const pathPtr = m.stringToNewUTF8(file.path);
-            const sizeLo = file.sizeBytes >>> 0;
-            const sizeHi = Math.floor(file.sizeBytes / 4294967296) >>> 0;
-            m._retrom_content_add_file(pathPtr, sizeLo, sizeHi);
-            m._free(pathPtr);
+        for (const file of files) {
+          const pathPtr = mod.stringToNewUTF8(file.path);
+          const sizeLo = file.sizeBytes >>> 0;
+          const sizeHi = Math.floor(file.sizeBytes / 4294967296) >>> 0;
+          mod._retrom_content_add_file(pathPtr, sizeLo, sizeHi);
+          mod._free(pathPtr);
+        }
+
+        const fontPtr = mod._malloc(fontBytes.byteLength);
+        mod.HEAPU8.set(fontBytes, fontPtr);
+        mod._retrom_set_font_bytes(fontPtr, fontBytes.byteLength);
+        mod._free(fontPtr);
+
+        for (const entry of store.entries()) {
+          const pathPtr = mod.stringToNewUTF8(entry.path);
+          const len = entry.bytes.byteLength;
+          const bufPtr = len > 0 ? mod._malloc(len) : 0;
+          if (len > 0) {
+            mod.HEAPU8.set(entry.bytes, bufPtr);
           }
-
-          const fontPtr = m._malloc(fontBytes.byteLength);
-          m.HEAPU8.set(fontBytes, fontPtr);
-          m._retrom_set_font_bytes(fontPtr, fontBytes.byteLength);
-          m._free(fontPtr);
-
-          for (const entry of store.entries()) {
-            const pathPtr = m.stringToNewUTF8(entry.path);
-            const len = entry.bytes.byteLength;
-            const bufPtr = len > 0 ? m._malloc(len) : 0;
-            if (len > 0) {
-              m.HEAPU8.set(entry.bytes, bufPtr);
-            }
-            m._retrom_save_seed_file(pathPtr, bufPtr, len);
-            m._free(pathPtr);
-            if (bufPtr) m._free(bufPtr);
-          }
-        },
-      ],
+          mod._retrom_save_seed_file(pathPtr, bufPtr, len);
+          mod._free(pathPtr);
+          if (bufPtr) mod._free(bufPtr);
+        }
+      },
     };
 
     mod = await createModule(moduleConfig);
