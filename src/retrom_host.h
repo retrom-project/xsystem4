@@ -36,6 +36,7 @@ enum retrom_dialog_kind {
 /* Lifecycle / pause / shutdown */
 void retrom_set_paused(int paused);
 void retrom_request_shutdown(void);
+void retrom_remove_event_listeners(void);
 bool retrom_is_paused(void);
 bool retrom_is_shutting_down(void);
 bool retrom_check_pause_or_shutdown(void);

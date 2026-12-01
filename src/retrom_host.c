@@ -23,6 +23,7 @@
 
 #include <SDL.h>
 #include <emscripten.h>
+#include <emscripten/html5.h>
 #include <emscripten/threading.h>
 
 #include "retrom_host.h"
@@ -130,10 +131,21 @@ void retrom_sleep_ms(int ms)
 	}
 }
 
+EMSCRIPTEN_KEEPALIVE
+void retrom_remove_event_listeners(void)
+{
+	emscripten_html5_remove_all_event_listeners();
+}
+
 void retrom_notify_exit(int code)
 {
 	retrom_save_flush_all();
-	MAIN_THREAD_ASYNC_EM_ASM({
+	/* Remove all HTML5 event listeners on the main browser thread synchronously
+	 * before the pthread exits so pending DOM events cannot proxy to a dead thread. */
+	MAIN_THREAD_EM_ASM({
+		if (typeof _retrom_remove_event_listeners === "function") {
+			_retrom_remove_event_listeners();
+		}
 		if (Module.shell && Module.shell.on_exit) {
 			Module.shell.on_exit($0);
 		}

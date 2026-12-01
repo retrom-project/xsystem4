@@ -184,6 +184,11 @@ export async function create(options) {
     input.dispose();
     if (mod) {
       try {
+        if (typeof mod._retrom_remove_event_listeners === "function") {
+          mod._retrom_remove_event_listeners();
+        }
+      } catch {}
+      try {
         if (typeof mod._retrom_request_shutdown === "function") {
           mod._retrom_request_shutdown();
         }

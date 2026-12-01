@@ -19,9 +19,12 @@ function keyOf(path) {
 }
 
 function isProgressFile(path, bytes) {
-  if (!bytes || bytes.length === 0) return false;
+  // Real System 4 VM save slots (.rsm/.asd/.sav) serialize full VM globals/heap (>= 512 B);
+  // tiny global/flag files (e.g. *g.asd ~120 B, slot headers ~57 B) ride along with real saves
+  // without triggering bogus progress saves on dialogue clicks.
+  if (!bytes || bytes.length < 512) return false;
   if (nonProgressPattern.test(path)) return false;
-  return saveExtensionPattern.test(path) || bytes.length > 16;
+  return saveExtensionPattern.test(path);
 }
 
 function base64(bytes) {
