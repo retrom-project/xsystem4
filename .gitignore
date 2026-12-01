@@ -1,4 +1,7 @@
 build
+dist
 *.ain
 .dir-locals.el
 /subprojects/cglm
+platform/retrom/node_modules
+
