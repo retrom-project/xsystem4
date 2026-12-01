@@ -36,6 +36,14 @@
 #endif
 
 bool key_state[VK_NR_KEYCODES];
+#ifdef __EMSCRIPTEN__
+static bool key_pending_up[VK_NR_KEYCODES];
+static bool key_observed_down[VK_NR_KEYCODES];
+static uint32_t key_observed_ts[VK_NR_KEYCODES];
+static uint32_t key_pending_up_ts[VK_NR_KEYCODES];
+#define RETROM_PENDING_UP_HOLD_MS 20
+#define RETROM_PENDING_UP_EXPIRY_MS 250
+#endif
 static enum sact_keycode sdl_keytable[] = {
 	[SDL_SCANCODE_0] = VK_0,
 	[SDL_SCANCODE_1] = VK_1,
@@ -214,6 +222,12 @@ bool key_is_down(enum sact_keycode code)
 	if (code < 0 || code >= VK_NR_KEYCODES) {
 		return false;
 	}
+#ifdef __EMSCRIPTEN__
+	if (key_state[code] && !key_observed_down[code]) {
+		key_observed_down[code] = true;
+		key_observed_ts[code] = SDL_GetTicks();
+	}
+#endif
 	return key_state[code];
 }
 
@@ -223,6 +237,10 @@ void key_clear_flag(bool no_ctrl)
 		if (no_ctrl && i == VK_CONTROL)
 			continue;
 		key_state[i] = false;
+#ifdef __EMSCRIPTEN__
+		key_pending_up[i] = false;
+		key_observed_down[i] = false;
+#endif
 	}
 }
 
@@ -264,11 +282,35 @@ static void(*input_handler)(const char*);
 static void(*editing_handler)(const char*, int, int);
 static void(*key_handler)(int);
 
+static void set_key_state(enum sact_keycode code, bool pressed)
+{
+#ifdef __EMSCRIPTEN__
+	if (pressed) {
+		key_state[code] = true;
+		key_pending_up[code] = false;
+		key_observed_down[code] = false;
+		key_observed_ts[code] = 0;
+		key_pending_up_ts[code] = 0;
+	} else if (key_state[code] && !key_observed_down[code]) {
+		// Preserve fast click/tap DOWN+UP pairs arriving in the same SDL event batch
+		// until the VM has polled key_is_down(code) at least once.
+		key_pending_up[code] = true;
+		key_pending_up_ts[code] = SDL_GetTicks();
+	} else {
+		key_state[code] = false;
+		key_pending_up[code] = false;
+		key_observed_down[code] = false;
+	}
+#else
+	key_state[code] = pressed;
+#endif
+}
+
 static void key_event(SDL_KeyboardEvent *e, bool pressed)
 {
 	enum sact_keycode code = sdl_to_sact_key(e->keysym.scancode, e->keysym.mod);
 	if (code) {
-		key_state[code] = pressed;
+		set_key_state(code, pressed);
 		if (pressed && key_handler)
 			key_handler(code);
 	}
@@ -278,7 +320,7 @@ static void mouse_event(SDL_MouseButtonEvent *e)
 {
 	enum sact_keycode code = sdl_to_sact_button(e->button);
 	if (code)
-		key_state[code] = e->state == SDL_PRESSED;
+		set_key_state(code, e->state == SDL_PRESSED);
 #ifdef DEBUGGER_ENABLED
 	if (e->button == SDL_BUTTON_MIDDLE && e->state == SDL_PRESSED
 			&& (dbg_start_in_debugger || dbg_dap))
@@ -292,12 +334,12 @@ static void synthetic_mouse_event(SDL_MouseButtonEvent *e)
 		// Touch outside the viewport is treated as right-click.
 		SDL_Point p = { .x = e->x, .y = e->y };
 		if (SDL_PointInRect(&p, &sdl.viewport))
-			key_state[VK_LBUTTON] = true;
+			set_key_state(VK_LBUTTON, true);
 		else
-			key_state[VK_RBUTTON] = true;
+			set_key_state(VK_RBUTTON, true);
 	} else {
-		key_state[VK_LBUTTON] = false;
-		key_state[VK_RBUTTON] = false;
+		set_key_state(VK_LBUTTON, false);
+		set_key_state(VK_RBUTTON, false);
 	}
 }
 
@@ -562,6 +604,19 @@ void clear_key_handler(void)
 static void fire_deferred_events(void)
 {
 	uint32_t now = SDL_GetTicks();
+
+#ifdef __EMSCRIPTEN__
+	for (int i = 0; i < VK_NR_KEYCODES; i++) {
+		if (!key_pending_up[i])
+			continue;
+		if ((key_observed_down[i] && (now - key_observed_ts[i]) >= RETROM_PENDING_UP_HOLD_MS) ||
+		    (now - key_pending_up_ts[i]) >= RETROM_PENDING_UP_EXPIRY_MS) {
+			key_state[i] = false;
+			key_pending_up[i] = false;
+			key_observed_down[i] = false;
+		}
+	}
+#endif
 
 	// Flush the deferred mouse button event if it's older than 50ms.
 	if (deferred_synthetic_mouse_event.timestamp &&
