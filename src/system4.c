@@ -24,6 +24,11 @@
 #include <time.h>
 #include <math.h>
 #include <limits.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "retrom_host.h"
+#include "retrom_wasmfs.h"
+#endif
 
 #include "system4.h"
 #include "system4/ain.h"
@@ -172,16 +177,103 @@ static char *user_config_path(struct ini_entry *entry, const char *basedir)
 	return xstrdup(path);
 }
 
+static bool auto_encoding = false;
+
 static bool set_encoding(const char *name)
 {
-	if (!strcasecmp(name, "sjis")) {
+	if (!strcasecmp(name, "auto")) {
+		auto_encoding = true;
+	} else if (!strcasecmp(name, "sjis")) {
+		auto_encoding = false;
 		use_gbk = false;
 	} else if (!strcasecmp(name, "gbk")) {
+		auto_encoding = false;
 		use_gbk = true;
 	} else {
 		return false;
 	}
 	return true;
+}
+
+static void score_text_bytes(const char *s, size_t len,
+	size_t *sjis_err, size_t *gbk_err, size_t *sjis_kana, size_t *gbk_hanzi)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	for (size_t i = 0; i < len;) {
+		unsigned char c = p[i];
+		if (c < 0x80) {
+			i++;
+			continue;
+		}
+		if (c >= 0xA1 && c <= 0xDF) {
+			/* Single-byte halfwidth katakana in SJIS, but in GBK could be lead byte */
+			i++;
+			continue;
+		}
+		if ((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xEF)) {
+			if (i + 1 < len) {
+				unsigned char c2 = p[i + 1];
+				if ((c2 >= 0x40 && c2 <= 0x7E) || (c2 >= 0x80 && c2 <= 0xFC)) {
+					if ((c == 0x82 && c2 >= 0x9F && c2 <= 0xF1) ||
+					    (c == 0x83 && c2 >= 0x40 && c2 <= 0x96)) {
+						(*sjis_kana)++;
+					}
+					i += 2;
+					continue;
+				}
+			}
+			(*sjis_err)++;
+			i++;
+			continue;
+		}
+		(*sjis_err)++;
+		i++;
+	}
+
+	for (size_t i = 0; i < len;) {
+		unsigned char c = p[i];
+		if (c < 0x80) {
+			i++;
+			continue;
+		}
+		if (c >= 0x81 && c <= 0xFE && i + 1 < len) {
+			unsigned char c2 = p[i + 1];
+			if ((c2 >= 0x40 && c2 <= 0x7E) || (c2 >= 0x80 && c2 <= 0xFE)) {
+				if (c >= 0xB0 && c <= 0xF7 && c2 >= 0xA1 && c2 <= 0xFE) {
+					(*gbk_hanzi)++;
+				}
+				i += 2;
+				continue;
+			}
+		}
+		(*gbk_err)++;
+		i++;
+	}
+}
+
+static bool detect_ain_is_gbk(struct ain *a)
+{
+	size_t sjis_err = 0, gbk_err = 0, sjis_kana = 0, gbk_hanzi = 0;
+	size_t sampled = 0;
+	for (int i = 0; i < a->nr_messages && sampled < 4000; i++) {
+		if (!a->messages[i] || a->messages[i]->size == 0)
+			continue;
+		score_text_bytes(a->messages[i]->text, a->messages[i]->size,
+			&sjis_err, &gbk_err, &sjis_kana, &gbk_hanzi);
+		sampled++;
+	}
+	for (int i = 0; i < a->nr_strings && sampled < 6000; i++) {
+		if (!a->strings[i] || a->strings[i]->size == 0)
+			continue;
+		score_text_bytes(a->strings[i]->text, a->strings[i]->size,
+			&sjis_err, &gbk_err, &sjis_kana, &gbk_hanzi);
+		sampled++;
+	}
+	if (sjis_err > gbk_err && gbk_hanzi > 16)
+		return true;
+	if (gbk_hanzi > 64 && gbk_hanzi > sjis_kana * 4 && gbk_err == 0)
+		return true;
+	return false;
 }
 
 static void read_user_config_file(const char *path, const char *basedir)
@@ -446,14 +538,50 @@ enum {
 #endif
 };
 
+#ifdef __EMSCRIPTEN__
+static void emscripten_error_handler(const char *msg)
+{
+	char *copy = strdup(msg ? msg : "xsystem4 error");
+	MAIN_THREAD_ASYNC_EM_ASM({
+		const text = UTF8ToString($0);
+		_free($0);
+		if (Module.shell && Module.shell.on_error) {
+			Module.shell.on_error(text);
+		}
+	}, copy);
+}
+
+void sys_report(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	char msg[4096];
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+	char *copy = strdup(msg);
+	MAIN_THREAD_ASYNC_EM_ASM({
+		const text = UTF8ToString($0);
+		_free($0);
+		if (Module.shell && Module.shell.report_error) {
+			Module.shell.report_error(text);
+		}
+	}, copy);
+}
+#else
 static void error_handler(const char *msg)
 {
 	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "xsystem4", msg, NULL);
 }
+#endif
 
 int main(int argc, char *argv[])
 {
+#ifdef __EMSCRIPTEN__
+	sys_error_handler = emscripten_error_handler;
+	retrom_wasmfs_init();
+#else
 	sys_error_handler = error_handler;
+#endif
 
 	char *ainfile;
 	int err = AIN_SUCCESS;
@@ -598,16 +726,30 @@ int main(int argc, char *argv[])
 	} else {
 		usage_error("Can't initialize game with argument '%s'", argv[0]);
 	}
-	ainfile = gamedir_path_icase(config.ain_filename);
-	if (!ainfile)
-		ERROR("AIN file not found: %s", display_sjis0(config.ain_filename));
-
 	read_user_config();
 
 	// NOTE: some command line options are handled here so that they
 	//       will override settings from .xsys4rc files
 	if (encoding && !set_encoding(encoding))
 		WARNING("Invalid value for --encoding option: \"%s\"", encoding);
+
+	if (auto_encoding) {
+		/* Try GBK first if the raw AIN filename only resolves under GBK. */
+		use_gbk = false;
+		char *probe = gamedir_path_icase(config.ain_filename);
+		if (!probe) {
+			use_gbk = true;
+			probe = gamedir_path_icase(config.ain_filename);
+			if (!probe)
+				use_gbk = false;
+		}
+		free(probe);
+	}
+
+	ainfile = gamedir_path_icase(config.ain_filename);
+	if (!ainfile)
+		ERROR("AIN file not found: %s", display_sjis0(config.ain_filename));
+
 	if (font_mincho)
 		config.font_paths[FONT_MINCHO] = font_mincho;
 	if (font_gothic)
@@ -628,10 +770,23 @@ int main(int argc, char *argv[])
 	}
 	if (!config.save_dir)
 		config.save_dir = get_save_path(ini_save_folder);
+
+#ifdef __EMSCRIPTEN__
+	retrom_wasmfs_seed_baseline_saves(ini_save_folder ? ini_save_folder : "SaveData");
+#endif
 	free(ini_save_folder);
 
 	if (!(ain = ain_open(ainfile, &err))) {
 		ERROR("%s", ain_strerror(err));
+	}
+
+	if (ain->version >= 14) {
+		ERROR("Unsupported AliceSoft System 4 AIN version %d (xsystem4 supports AIN v0-v13; AIN v14+ games such as Rance X, Dohna Dohna, and Evenicle 2 are not supported)", ain->version);
+	}
+
+	if (auto_encoding) {
+		use_gbk = detect_ain_is_gbk(ain);
+		NOTICE("Auto-detected text encoding: %s", use_gbk ? "gbk" : "sjis");
 	}
 
 	if (audit) {

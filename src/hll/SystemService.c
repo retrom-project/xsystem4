@@ -470,6 +470,8 @@ static void SystemService_OpenPlayingManual(void) {
 #ifdef __ANDROID__
 	const int COMMAND_OPEN_PLAYING_MANUAL = 0x8000;
 	SDL_AndroidSendMessage(COMMAND_OPEN_PLAYING_MANUAL, 0);
+#elif defined(__EMSCRIPTEN__)
+	WARNING("SystemService.OpenPlayingManual ignored in browser");
 #else
 	char *filename = get_manual_filename();
 

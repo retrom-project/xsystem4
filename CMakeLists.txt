@@ -1,16 +1,34 @@
 # CMakeLists.txt for Android build
 
 cmake_minimum_required(VERSION 3.14)
-project(xsystem4 LANGUAGES C)
+project(xsystem4 LANGUAGES C CXX)
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+
+if (EMSCRIPTEN)
+  add_library(GLESv3 INTERFACE)
+  set_target_properties(GLESv3 PROPERTIES
+    INTERFACE_LINK_OPTIONS -sMIN_WEBGL_VERSION=2)
+endif()
 
 include(FetchContent)
 
-FetchContent_Declare(
-  cglm
-  URL https://github.com/recp/cglm/archive/refs/tags/v0.9.2.tar.gz
-  URL_HASH SHA1=cb8472aa8c2ab67b66378dbaf10c2c7368d4e4c3
-)
+if (DEFINED XSYSTEM4_CGLM_SOURCE_DIR AND EXISTS "${XSYSTEM4_CGLM_SOURCE_DIR}/CMakeLists.txt")
+  FetchContent_Declare(
+    cglm
+    SOURCE_DIR "${XSYSTEM4_CGLM_SOURCE_DIR}"
+  )
+else()
+  FetchContent_Declare(
+    cglm
+    URL https://github.com/recp/cglm/archive/refs/tags/v0.9.2.tar.gz
+    URL_HASH SHA1=cb8472aa8c2ab67b66378dbaf10c2c7368d4e4c3
+  )
+endif()
+if (EMSCRIPTEN)
+  set(CGLM_STATIC ON CACHE BOOL "Static build" FORCE)
+  set(CGLM_SHARED OFF CACHE BOOL "Shared build" FORCE)
+endif()
 FetchContent_MakeAvailable(cglm)
 
 add_library(ffi STATIC IMPORTED)
@@ -25,7 +43,11 @@ find_package(ZLIB REQUIRED)
 
 add_subdirectory(subprojects/libsys4)
 
-add_library(xsystem4 SHARED)
+if (EMSCRIPTEN)
+  add_executable(xsystem4)
+else()
+  add_library(xsystem4 SHARED)
+endif()
 
 target_compile_definitions(xsystem4 PRIVATE
   _DEFAULT_SOURCE
@@ -38,7 +60,11 @@ execute_process(
   COMMAND git rev-parse --short HEAD
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   OUTPUT_VARIABLE VCS_TAG
-  OUTPUT_STRIP_TRAILING_WHITESPACE)
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+if (NOT VCS_TAG)
+  set(VCS_TAG "retrom")
+endif()
 configure_file(src/version.h.in version.h)
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
@@ -237,4 +263,47 @@ target_link_libraries(xsystem4 PRIVATE
 
 target_compile_options(xsystem4 PRIVATE -Wno-unused-parameter)
 
-install(TARGETS xsystem4)
+if (EMSCRIPTEN)
+  target_sources(xsystem4 PRIVATE
+    src/retrom_host.c
+    src/retrom_wasmfs.cpp
+  )
+  set(EMSDK_WASMFS_INCLUDE "${EMSCRIPTEN_ROOT_PATH}/system/lib/wasmfs")
+  if (NOT EXISTS "${EMSDK_WASMFS_INCLUDE}/wasmfs.h" AND DEFINED ENV{EMSDK})
+    set(EMSDK_WASMFS_INCLUDE "$ENV{EMSDK}/upstream/emscripten/system/lib/wasmfs")
+  endif()
+  target_include_directories(xsystem4 PRIVATE "${EMSDK_WASMFS_INCLUDE}")
+  target_link_options(xsystem4 PRIVATE
+    -sENVIRONMENT=web,worker
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sMIN_SAFARI_VERSION=170000
+    -sMIN_CHROME_VERSION=117
+    -sMIN_FIREFOX_VERSION=118
+    -sALLOW_MEMORY_GROWTH=1
+    -sINITIAL_MEMORY=134217728
+    -sMAXIMUM_MEMORY=1073741824
+    -sWASM_WORKERS=1
+    -sAUDIO_WORKLET=1
+    -sPROXY_TO_PTHREAD=1
+    -sOFFSCREEN_FRAMEBUFFER=1
+    -sWASMFS=1
+    -sEXIT_RUNTIME=0
+    -sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,canvas,dynamicLibraries,elementPointerLock,instantiateWasm,locateFile,mainScriptUrlOrBlob,monitorRunDependencies,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,setStatus,statusMessage,stderr,stdin,stdout,thisProgram,wasm,wasmBinary,websocket
+    -sEXPORTED_RUNTIME_METHODS=FS,ENV,HEAPU8,HEAP32,UTF8ToString,stringToNewUTF8,stringToUTF8,PThread
+    -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_vm_stack_trace,_retrom_set_paused,_retrom_request_shutdown,_retrom_get_frame_count,_retrom_set_ime_compositing,_retrom_dialog_resolve,_retrom_host_request_screenshot,_retrom_host_get_screenshot_status,_retrom_host_get_screenshot_ptr,_retrom_host_get_screenshot_width,_retrom_host_get_screenshot_height,_retrom_host_free_screenshot,_retrom_content_init_shared,_retrom_content_data_ptr,_retrom_content_add_file,_retrom_save_seed_file,_retrom_set_font_bytes,_gfx_get_window_size,_gfx_get_viewport
+    --js-library=${CMAKE_CURRENT_LIST_DIR}/platform/retrom/retrom_library.js
+    --embed-file=${CMAKE_CURRENT_LIST_DIR}/shaders@/shaders
+  )
+
+  option(XSYSTEM4_INSTALL_DIR "Install directory for xsystem4" "")
+  if (XSYSTEM4_INSTALL_DIR)
+    install(
+      FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/xsystem4.js
+        ${CMAKE_CURRENT_BINARY_DIR}/xsystem4.wasm
+      DESTINATION ${XSYSTEM4_INSTALL_DIR})
+  endif()
+else()
+  install(TARGETS xsystem4)
+endif()

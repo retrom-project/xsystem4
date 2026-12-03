@@ -127,9 +127,13 @@ bool is_absolute_path(const char *path)
 #endif
 }
 
-static char *resolve_path(const char *dir, const char *path)
+static char *resolve_path_with_encoding(const char *dir, const char *path, bool force_sjis)
 {
+	bool prev_gbk = use_gbk;
+	if (force_sjis)
+		use_gbk = false;
 	char *utf = unix_path(path);
+	use_gbk = prev_gbk;
 	if (is_absolute_path(utf))
 		return utf;
 
@@ -142,25 +146,65 @@ static char *resolve_path(const char *dir, const char *path)
 	return resolved;
 }
 
-char *gamedir_path(const char *path)
+static char *resolve_path(const char *dir, const char *path)
 {
-	return resolve_path(config.game_dir, path);
+	return resolve_path_with_encoding(dir, path, false);
 }
 
-char *gamedir_path_icase(const char *path)
+static char *resolve_existing_dual_encoding(const char *dir, const char *path)
 {
-	char *resolved = resolve_path(config.game_dir, path);
-	if (!file_exists(resolved)) {
-		char *tmp = path_get_icase(resolved);
+	char *resolved = resolve_path_with_encoding(dir, path, false);
+	if (file_exists(resolved))
+		return resolved;
+	char *icase = path_get_icase(resolved);
+	if (icase) {
 		free(resolved);
-		resolved = tmp;
+		return icase;
+	}
+	if (use_gbk) {
+		char *alt = resolve_path_with_encoding(dir, path, true);
+		if (file_exists(alt)) {
+			free(resolved);
+			return alt;
+		}
+		char *alt_icase = path_get_icase(alt);
+		free(alt);
+		if (alt_icase) {
+			free(resolved);
+			return alt_icase;
+		}
 	}
 	return resolved;
 }
 
+char *gamedir_path(const char *path)
+{
+	return resolve_existing_dual_encoding(config.game_dir, path);
+}
+
+char *gamedir_path_icase(const char *path)
+{
+	char *resolved = resolve_path_with_encoding(config.game_dir, path, false);
+	if (file_exists(resolved))
+		return resolved;
+	char *tmp = path_get_icase(resolved);
+	free(resolved);
+	if (tmp)
+		return tmp;
+	if (use_gbk) {
+		char *alt = resolve_path_with_encoding(config.game_dir, path, true);
+		if (file_exists(alt))
+			return alt;
+		tmp = path_get_icase(alt);
+		free(alt);
+		return tmp;
+	}
+	return NULL;
+}
+
 char *savedir_path(const char *path)
 {
-	return resolve_path(config.save_dir, path);
+	return resolve_existing_dual_encoding(config.save_dir, path);
 }
 
 void get_date(int *year, int *month, int *mday, int *wday)

@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "forkRepository": "https://github.com/retrom-project/xsystem4",
+  "defaultBranch": "retrom/g4caecfd7a524",
+  "upstreamMirrorBranch": "master",
+  "upstreams": [
+    {
+      "role": "engine",
+      "repository": "https://github.com/nunuhara/xsystem4",
+      "refType": "COMMIT",
+      "ref": "4caecfd7a524e3edc6412b962b4c28ebdaabf929",
+      "commit": "4caecfd7a524e3edc6412b962b4c28ebdaabf929"
+    },
+    {
+      "role": "library",
+      "repository": "https://github.com/nunuhara/libsys4",
+      "refType": "COMMIT",
+      "ref": "e2bf438d0156a2ca70fc6018fddf7c870794a2ca",
+      "commit": "e2bf438d0156a2ca70fc6018fddf7c870794a2ca"
+    }
+  ],
+  "releaseTagPattern": "^retrom-core-g4caecfd7a524-r[1-9][0-9]*(-rc\\.[1-9][0-9]*)?$",
+  "adapterAbi": "xsystem4-host-v1",
+  "releaseAssets": [
+    "xsystem4-bridge.mjs",
+    "xsystem4.js",
+    "xsystem4.wasm",
+    "font.ttf",
+    "COPYING",
+    "FONT-OFL.txt",
+    "THIRD-PARTY-NOTICES.md",
+    "xsystem4-source.tar.gz",
+    "rpg-runtime-release.json"
+  ]
+}
