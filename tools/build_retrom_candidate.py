@@ -135,6 +135,8 @@ def resolve_emsdk_env() -> dict[str, str]:
 def build_input(name: str) -> bool:
     if name.startswith(("platform/retrom/node_modules/", "build/", "dist/", "target/")):
         return False
+    if name.lower().endswith((".ttf", ".otf", ".sf2", ".sf3")):
+        return False
     return (
         name.startswith((
             "src/",
@@ -150,6 +152,7 @@ def build_input(name: str) -> bool:
             "CMakeLists.txt",
             "COPYING",
             "README.md",
+            "RETROM.md",
             "THIRD-PARTY-NOTICES.md",
             "retrom-fork.json",
             "AGENTS.md",

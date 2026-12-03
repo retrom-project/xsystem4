@@ -5,3 +5,6 @@ dist
 /subprojects/cglm
 platform/retrom/node_modules
 
+
+__pycache__/
+*.pyc
