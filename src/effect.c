@@ -82,6 +82,7 @@ const char *effect_names[NR_EFFECTS] = {
 struct effect_shader {
 	Shader s;
 	GLint old;
+	GLint mask;
 	GLint resolution;
 	GLint progress;
 	const char *f_path;
@@ -98,6 +99,7 @@ static struct {
 	int type;
 	Texture old;
 	Texture view;
+	Texture mask;
 } effect = {0};
 
 static void prepare_effect_shader(struct gfx_render_job *job, void *data)
@@ -110,6 +112,12 @@ static void prepare_effect_shader(struct gfx_render_job *job, void *data)
 	glBindTexture(GL_TEXTURE_2D, d->old->handle);
 	glUniform1i(s->old, 1);
 
+	if (s->mask >= 0) {
+		glActiveTexture(GL_TEXTURE2);
+		glBindTexture(GL_TEXTURE_2D, effect.mask.handle ? effect.mask.handle : d->new->handle);
+		glUniform1i(s->mask, 2);
+	}
+
 	glUniform2f(s->resolution, config.view_width, config.view_height);
 	glUniform1f(s->progress, d->progress);
 }
@@ -118,9 +126,29 @@ static void load_effect_shader(struct effect_shader *s)
 {
 	gfx_load_shader(&s->s, "shaders/render.v.glsl", s->f_path);
 	s->old = glGetUniformLocation(s->s.program, "old");
+	s->mask = glGetUniformLocation(s->s.program, "mask");
 	s->resolution = glGetUniformLocation(s->s.program, "resolution");
 	s->progress = glGetUniformLocation(s->s.program, "progress");
 	s->s.prepare = prepare_effect_shader;
+}
+
+void effect_set_mask(Texture *tex)
+{
+	gfx_delete_texture(&effect.mask);
+	if (!tex || !tex->handle)
+		return;
+	int w = config.view_width;
+	int h = config.view_height;
+	gfx_init_texture_rgba(&effect.mask, w, h, (SDL_Color){ 0, 0, 0, 255 });
+	int cw = min(w, tex->w);
+	int ch = min(h, tex->h);
+	if (cw > 0 && ch > 0)
+		gfx_copy_amap(&effect.mask, 0, 0, tex, 0, 0, cw, ch);
+}
+
+void effect_clear_mask(void)
+{
+	gfx_delete_texture(&effect.mask);
 }
 
 static void render_effect_shader(struct effect_shader *shader, Texture *dst, Texture *old, Texture *new, float progress)
@@ -145,6 +173,8 @@ static void render_effect_shader(struct effect_shader *shader, Texture *dst, Tex
 #define EFFECT_SHADER(path) { .s = { .prepare = prepare_effect_shader }, .f_path = path}
 static struct effect_shader crossfade_shader = EFFECT_SHADER("shaders/effects/crossfade.f.glsl");
 static struct effect_shader crossfade_lr_shader = EFFECT_SHADER("shaders/effects/crossfade_lr.f.glsl");
+static struct effect_shader crossfade_rl_shader = EFFECT_SHADER("shaders/effects/crossfade_rl.f.glsl");
+static struct effect_shader amap_crossfade_shader = EFFECT_SHADER("shaders/effects/amap_crossfade.f.glsl");
 static struct effect_shader crossfade_up_down_shader = EFFECT_SHADER("shaders/effects/crossfade_up_down.f.glsl");
 static struct effect_shader crossfade_down_up_shader = EFFECT_SHADER("shaders/effects/crossfade_down_up.f.glsl");
 static struct effect_shader mosaic_shader = EFFECT_SHADER("shaders/effects/mosaic.f.glsl");
@@ -163,12 +193,15 @@ static struct effect_shader vwave_crossfade_shader = EFFECT_SHADER("shaders/effe
 static struct effect_shader *effect_shaders[NR_EFFECTS] = {
 	[EFFECT_CROSSFADE] = &crossfade_shader,
 	[EFFECT_CROSSFADE_LR] = &crossfade_lr_shader,
+	[EFFECT_CROSSFADE_RL] = &crossfade_rl_shader,
+	[EFFECT_AMAP_CROSSFADE] = &amap_crossfade_shader,
 	[EFFECT_UP_DOWN_CROSSFADE] = &crossfade_up_down_shader,
 	[EFFECT_DOWN_UP_CROSSFADE] = &crossfade_down_up_shader,
 	[EFFECT_CROSSFADE_MOSAIC] = &mosaic_shader,
 	[EFFECT_BLIND_DOWN] = &blind_down_shader,
 	[EFFECT_BLIND_LR] = &blind_lr_shader,
 	[EFFECT_LINEAR_BLUR] = &linear_blur_shader,
+	[EFFECT_LINEAR_BLUR_HD] = &linear_blur_shader,
 	[EFFECT_ZIGZAG_CROSSFADE] = &zigzag_crossfade_shader,
 	[EFFECT_NOISE_CROSSFADE] = &noise_crossfade_shader,
 	[EFFECT_TURN_PAGE] = &turn_page_shader,

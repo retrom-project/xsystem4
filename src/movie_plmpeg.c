@@ -115,6 +115,7 @@ struct movie_context {
 	sts_mixer_stream_t sts_stream;
 	int voice;
 	int volume;
+	bool stopped;
 
 	// Time keeping data. Written by audio handler and referenced by video
 	// handler (i.e. we sync the video to the audio).
@@ -252,6 +253,7 @@ static void prepare_audio_frame(struct movie_context *mc)
 
 bool movie_play(struct movie_context *mc)
 {
+	mc->stopped = false;
 	// Start the audio stream.
 	mc->stream_time_origin = SDL_GetTicks();
 	mc->sts_stream.userdata = mc;
@@ -264,8 +266,23 @@ bool movie_play(struct movie_context *mc)
 	return true;
 }
 
+void movie_stop(struct movie_context *mc)
+{
+	if (!mc)
+		return;
+	if (mc->voice >= 0) {
+		mixer_stream_stop(mc->voice);
+		mc->voice = -1;
+		free(mc->sts_stream.sample.data);
+		mc->sts_stream.sample.data = NULL;
+	}
+	mc->stopped = true;
+}
+
 bool movie_draw(struct movie_context *mc, struct sact_sprite *sprite)
 {
+	if (mc->stopped)
+		return false;
 	// Decode a frame, unless we already have one.
 	plm_frame_t *frame = mc->pending_video_frame;
 	mc->pending_video_frame = NULL;
@@ -330,7 +347,7 @@ bool movie_draw(struct movie_context *mc, struct sact_sprite *sprite)
 
 bool movie_is_end(struct movie_context *mc)
 {
-	return plm_has_ended(mc->plm);
+	return mc->stopped || plm_has_ended(mc->plm);
 }
 
 int movie_get_position(struct movie_context *mc)

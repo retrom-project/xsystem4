@@ -153,6 +153,7 @@ bool gfx_get_font_strikeout(void);
 int gfx_get_font_space(void);
 SDL_Color gfx_get_font_color(void);
 void gfx_set_font_name(const char *name);
+const char *gfx_get_font_name(void);
 
 struct font_size *gfx_font_get_size(unsigned face, float size);
 enum font_weight gfx_int_to_font_weight(int weight);

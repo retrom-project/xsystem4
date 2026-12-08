@@ -23,6 +23,7 @@ struct sact_sprite;
 struct movie_context *movie_load(const char *filename);
 void movie_free(struct movie_context *mc);
 bool movie_play(struct movie_context *mc);
+void movie_stop(struct movie_context *mc);
 bool movie_draw(struct movie_context *mc, struct sact_sprite *sprite);
 bool movie_is_end(struct movie_context *mc);
 int movie_get_position(struct movie_context *mc);

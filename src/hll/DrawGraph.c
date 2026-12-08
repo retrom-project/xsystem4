@@ -14,6 +14,7 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <string.h>
 #include "hll.h"
 #include "sact.h"
 #include "gfx/gfx.h"
@@ -50,7 +51,7 @@ static void DrawGraph_CopyBright(int dst, int dx, int dy, int src, int sx, int s
 
 static void DrawGraph_CopyAMap(int dst, int dx, int dy, int src, int sx, int sy, int w, int h)
 {
-	gfx_copy_amap(STEX(dst), dx, dy, STEX(src), sx, sy, w, h);
+	gfx_copy_amap(DTEX(dst), dx, dy, STEX(src), sx, sy, w, h);
 }
 
 static void DrawGraph_CopySprite(int dst, int dx, int dy, int src, int sx, int sy, int w, int h, int r, int g, int b)
@@ -298,7 +299,11 @@ static void DrawGraph_SetFontSpace(int space)
 	gfx_set_font_space(space);
 }
 
-HLL_WARN_UNIMPLEMENTED(string_ref(&EMPTY_STRING), struct string*, DrawGraph, GetFontName, void);
+static struct string *DrawGraph_GetFontName(void)
+{
+	const char *name = gfx_get_font_name();
+	return make_string(name, strlen(name));
+}
 
 static void DrawGraph_SetFontColor(int r, int g, int b)
 {
@@ -378,14 +383,20 @@ static void DrawGraph_CopyReverseAMapLR(int dst, int dx, int dy, int src, int sx
 	gfx_copy_reverse_amap_LR(DTEX(dst), dx, dy, STEX(src), sx, sy, w, h);
 }
 
-//void DrawGraph_CopyReverseAMapUD(int dst, int dx, int dy, int src, int sx, int sy, int w, int h);
+static void DrawGraph_CopyReverseAMapUD(int dst, int dx, int dy, int src, int sx, int sy, int w, int h)
+{
+	gfx_copy_reverse_amap_UD(DTEX(dst), dx, dy, STEX(src), sx, sy, w, h);
+}
 
 static void DrawGraph_CopyReverseLRWithAMap(int dst, int dx, int dy, int src, int sx, int sy, int w, int h)
 {
 	gfx_copy_reverse_LR_with_alpha_map(DTEX(dst), dx, dy, STEX(src), sx, sy, w, h);
 }
 
-//void DrawGraph_CopyReverseUDWithAMap(int nDest, int nDx, int nDy, int nSrc, int nSx, int nSy, int nWidth, int nHeight);
+static void DrawGraph_CopyReverseUDWithAMap(int dst, int dx, int dy, int src, int sx, int sy, int w, int h)
+{
+	gfx_copy_reverse_UD_with_alpha_map(DTEX(dst), dx, dy, STEX(src), sx, sy, w, h);
+}
 
 static void DrawGraph_CopyWidthBlur(int dst, int dx, int dy, int src, int sx, int sy, int w, int h, int blur)
 {
@@ -558,9 +569,9 @@ HLL_LIBRARY(DrawGraph,
 	    HLL_EXPORT(CopyReverseLR, DrawGraph_CopyReverseLR),
 	    HLL_EXPORT(CopyReverseUD, DrawGraph_CopyReverseUD),
 	    HLL_EXPORT(CopyReverseAMapLR, DrawGraph_CopyReverseAMapLR),
-	    //HLL_EXPORT(CopyReverseAMapUD, DrawGraph_CopyReverseAMapUD),
+	    HLL_EXPORT(CopyReverseAMapUD, DrawGraph_CopyReverseAMapUD),
 	    HLL_EXPORT(CopyReverseLRWithAMap, DrawGraph_CopyReverseLRWithAMap),
-	    HLL_TODO_EXPORT(CopyReverseUDWithAMap, DrawGraph_CopyReverseUDWithAMap),
+	    HLL_EXPORT(CopyReverseUDWithAMap, DrawGraph_CopyReverseUDWithAMap),
 	    HLL_EXPORT(CopyWidthBlur, DrawGraph_CopyWidthBlur),
 	    HLL_EXPORT(CopyHeightBlur, DrawGraph_CopyHeightBlur),
 	    HLL_EXPORT(CopyAMapWidthBlur, DrawGraph_CopyAMapWidthBlur),

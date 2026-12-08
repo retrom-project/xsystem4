@@ -32,5 +32,6 @@ struct msg_log_entry {
 };
 
 extern struct msg_log_entry *msg_log;
+int MsgLogManager_Numof(void);
 
 #endif /* SYSTEM4_MSGLOGMANAGER_H */

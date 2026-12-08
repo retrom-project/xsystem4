@@ -477,6 +477,14 @@ static int pool_get_time_length(struct id_pool *pool, int id)
 int wav_get_time_length(int id) { return pool_get_time_length(&wav, id); }
 int bgm_get_time_length(int id) { return pool_get_time_length(&bgm, id); }
 
+int bgm_get_format(int id, int *samples_per_sec, int *bits_per_sample, int *channels)
+{
+	struct channel *ch = id_pool_get(&bgm, id);
+	if (!ch)
+		return 0;
+	return channel_get_format(ch, samples_per_sec, bits_per_sample, channels);
+}
+
 static int get_data_length(enum asset_type type, int no) {
 	struct channel *ch = open_asset_channel(type, no);
 	if (!ch)

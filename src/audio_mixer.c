@@ -663,6 +663,38 @@ int channel_get_data_no(struct channel *ch)
 	return ch->dfile ? ch->dfile->no : -1;
 }
 
+int channel_get_format(struct channel *ch, int *samples_per_sec, int *bits_per_sample, int *channels)
+{
+	if (!ch)
+		return 0;
+	if (samples_per_sec)
+		*samples_per_sec = ch->info.samplerate;
+	if (bits_per_sample) {
+		switch (ch->info.format & SF_FORMAT_SUBMASK) {
+		case SF_FORMAT_PCM_S8:
+		case SF_FORMAT_PCM_U8:
+			*bits_per_sample = 8;
+			break;
+		case SF_FORMAT_PCM_24:
+			*bits_per_sample = 24;
+			break;
+		case SF_FORMAT_PCM_32:
+		case SF_FORMAT_FLOAT:
+			*bits_per_sample = 32;
+			break;
+		case SF_FORMAT_DOUBLE:
+			*bits_per_sample = 64;
+			break;
+		default:
+			*bits_per_sample = 16;
+			break;
+		}
+	}
+	if (channels)
+		*channels = ch->info.channels;
+	return 1;
+}
+
 static sf_count_t channel_vio_get_filelen(void *data)
 {
 	return ((struct channel*)data)->dfile->size;

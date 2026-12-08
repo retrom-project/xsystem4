@@ -15,6 +15,8 @@
  */
 
 #include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
 #include <math.h>
 #include <time.h>
 
@@ -144,12 +146,30 @@ static int SACTDX_Init(possibly_unused void *imain_system, int cg_cache_size)
 
 void sact_ModuleFini(void)
 {
+	effect_clear_mask();
 	sact_SP_DeleteAll();
 	audio_reset();
 }
 
 //int SACT2_Error(struct string *err);
-HLL_WARN_UNIMPLEMENTED(0, int, SACT2, WP_GetSP, int sp);
+static int sact_WP_GetSP(int sp_no)
+{
+	int r = 0, g = 0, b = 0;
+	scene_get_wp_color(&r, &g, &b);
+	struct sact_sprite *sp = sact_create_sprite(sp_no, config.view_width, config.view_height, r, g, b, -1);
+	if (!sp)
+		return 0;
+	struct texture *wp = scene_get_wp_texture();
+	if (wp) {
+		int cw = min(sp->rect.w, wp->w);
+		int ch = min(sp->rect.h, wp->h);
+		if (cw > 0 && ch > 0)
+			gfx_copy(sprite_get_texture(sp), 0, 0, wp, 0, 0, cw, ch);
+	}
+	sprite_text_clear(sp);
+	sprite_dirty(sp);
+	return 1;
+}
 
 int sact_WP_SetSP(int sp_no)
 {
@@ -196,11 +216,11 @@ int sact_Effect(int type, int time, possibly_unused int key)
 	scene_render();
 
 	uint32_t t = SDL_GetTicks() - start;
-	while (t < time) {
+	while (t < (uint32_t)time) {
 		effect_update((float)t / (float)time);
 		uint32_t t2 = SDL_GetTicks() - start;
 		if (t2 < t + 16) {
-			SDL_Delay(t + 16 - t2);
+			vm_sleep(t + 16 - t2);
 			t += 16;
 		} else {
 			t = t2;
@@ -211,8 +231,31 @@ int sact_Effect(int type, int time, possibly_unused int key)
 	return 1;
 }
 
-HLL_WARN_UNIMPLEMENTED(1, int, SACT2, EffectSetMask, int cg);
-//int SACT2_EffectSetMaskSP(int sp);
+static int sact_EffectSetMask(int cg_no)
+{
+	struct cg *cg = asset_cg_load(cg_no);
+	if (!cg)
+		return 0;
+	if (!cg->metrics.has_alpha) {
+		cg_free(cg);
+		return 0;
+	}
+	Texture tex = {0};
+	gfx_init_texture_with_cg(&tex, cg);
+	cg_free(cg);
+	effect_set_mask(&tex);
+	gfx_delete_texture(&tex);
+	return 1;
+}
+
+static int sact_EffectSetMaskSP(int sp_no)
+{
+	struct sact_sprite *sp = sact_try_get_sprite(sp_no);
+	if (!sp || !sp->sp.has_alpha)
+		return 0;
+	effect_set_mask(sprite_get_texture(sp));
+	return 1;
+}
 
 void sact_QuakeScreen(int amp_x, int amp_y, int time, int key)
 {
@@ -229,8 +272,9 @@ void sact_QuakeScreen(int amp_x, int amp_y, int time, int key)
 		gfx_clear();
 		gfx_copy(dst, delta_x, delta_y, &tex, 0, 0, dst->w, dst->h);
 		gfx_swap();
-		SDL_Delay(16);
+		vm_sleep(16);
 	}
+	gfx_delete_texture(&tex);
 }
 
 //void SACT2_QUAKE_SET_CROSS(int amp_x, int amp_y);
@@ -605,6 +649,15 @@ int sact_SP_TextNewLine(int sp_no, int size)
 	return 1;
 }
 
+static bool sact_SP_TextScroll(int sp_no, int dx, int dy)
+{
+	struct sact_sprite *sp = sact_try_get_sprite(sp_no);
+	if (!sp)
+		return false;
+	sprite_text_scroll(sp, dx, dy);
+	return true;
+}
+
 //int SACT2_SP_TextBackSpace(int sp_no);
 
 int sact_SP_TextCopy(int dno, int sno)
@@ -774,7 +827,11 @@ int sact_Joypad_IsKeyDown(int num, int key)
 	return joy_key_is_down(key);
 }
 
-//int SACT2_Joypad_GetNumof(void);
+static int sact_Joypad_GetNumof(void)
+{
+	handle_events();
+	return joy_get_numof();
+}
 HLL_WARN_UNIMPLEMENTED( , void, SACT2, JoypadQuake_Set, int num, int type, int magnitude);
 
 bool sact_Joypad_GetAnalogStickStatus(int num, int type, float *degree, float *power)
@@ -825,7 +882,52 @@ int sact_CG_IsExist(int cg_no)
 //void SACT2_CSV_SetInt(int line, int column, int data);
 //void SACT2_CSV_Realloc(int lines, int columns);
 
-//void SACT2_CG_RotateRGB(int dst, int dx, int dy, int w, int h, int rotate_type);
+static void sact_CG_RotateRGB(int dst, int dx, int dy, int w, int h, int rotate_type)
+{
+	struct sact_sprite *sp = sact_try_get_sprite(dst);
+	if (!sp || !sp->sp.has_pixel)
+		return;
+	struct texture *tex = sprite_get_texture(sp);
+	if (!tex || !tex->handle || tex->w <= 0 || tex->h <= 0)
+		return;
+
+	int x0 = dx < 0 ? 0 : dx;
+	int y0 = dy < 0 ? 0 : dy;
+	int x1 = dx + w > tex->w ? tex->w : dx + w;
+	int y1 = dy + h > tex->h ? tex->h : dy + h;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+
+	int rot = rotate_type % 3;
+	if (rot == 0)
+		return;
+
+	uint8_t *pixels = gfx_get_pixels(tex);
+	if (rot == 1) {
+		for (int y = y0; y < y1; y++) {
+			uint8_t *row = pixels + ((size_t)y * tex->w + x0) * 4;
+			for (int x = x0; x < x1; x++, row += 4) {
+				uint8_t r = row[0], g = row[1], b = row[2];
+				row[0] = g;
+				row[1] = b;
+				row[2] = r;
+			}
+		}
+	} else {
+		for (int y = y0; y < y1; y++) {
+			uint8_t *row = pixels + ((size_t)y * tex->w + x0) * 4;
+			for (int x = x0; x < x1; x++, row += 4) {
+				uint8_t r = row[0], g = row[1], b = row[2];
+				row[0] = b;
+				row[1] = r;
+				row[2] = g;
+			}
+		}
+	}
+	gfx_update_texture_with_pixels(tex, pixels);
+	free(pixels);
+	sprite_dirty(sp);
+}
 
 void sact_CG_BlendAMapBin(int dst, int dx, int dy, int src, int sx, int sy, int w, int h, int border)
 {
@@ -839,7 +941,25 @@ void sact_CG_BlendAMapBin(int dst, int dx, int dy, int src, int sx, int sy, int 
 }
 
 //void SACT2_Debug_Pause(void);
-//void SACT2_Debug_GetFuncStack(struct string **s, int nest);
+static void sact_Debug_GetFuncStack(struct string **s, int nest)
+{
+	struct string *stack_str = vm_get_func_stack(nest);
+	if (*s)
+		free_string(*s);
+	*s = stack_str;
+}
+
+static bool sact_Sound_PrepareFromFile(int ch, struct string *filename)
+{
+	if (!filename || !filename->size)
+		return false;
+	char *path = gamedir_path_icase(filename->text);
+	if (!path)
+		return false;
+	bool ok = wav_prepare_from_file(ch, path) != 0;
+	free(path);
+	return ok;
+}
 
 int sact_SP_SetBrightness(int sp_no, int brightness)
 {
@@ -858,8 +978,16 @@ int sact_SP_GetBrightness(int sp_no)
 }
 
 HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_GetSampleData, int nCh, struct page **anDst, int nSamplePos);
-HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_MillisecondsToSamples, int nMillisec, int nSamplesPerSec);
-HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_GetFormat, int nCh, int *pnSamplesPerSec, int *pnBitsPerSample, int *pnChannels);
+
+static int sact_Music_MillisecondsToSamples(int nMillisec, int nSamplesPerSec)
+{
+	return (int)(((int64_t)nMillisec * (int64_t)nSamplesPerSec) / 1000);
+}
+
+static int sact_Music_GetFormat(int nCh, int *pnSamplesPerSec, int *pnBitsPerSample, int *pnChannels)
+{
+	return bgm_get_format(nCh, pnSamplesPerSec, pnBitsPerSample, pnChannels);
+}
 HLL_WARN_UNIMPLEMENTED(, void, SACT2, FFT_rdft, struct page **a);
 HLL_WARN_UNIMPLEMENTED(, void, SACT2, FFT_hanning_window, struct page **a);
 HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, struct page **r, struct page **src, int chns, int bps);
@@ -869,15 +997,15 @@ HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, 
 	    HLL_TODO_EXPORT(Error, SACT2_Error), \
 	    HLL_EXPORT(SetWP, sact_SetWP), \
 	    HLL_EXPORT(SetWP_Color, sact_SetWP_Color), \
-	    HLL_EXPORT(WP_GetSP, SACT2_WP_GetSP), \
+	    HLL_EXPORT(WP_GetSP, sact_WP_GetSP), \
 	    HLL_EXPORT(WP_SetSP, sact_WP_SetSP), \
 	    HLL_EXPORT(GetScreenWidth, sact_GetScreenWidth), \
 	    HLL_EXPORT(GetScreenHeight, sact_GetScreenHeight), \
 	    HLL_EXPORT(GetMainSurfaceNumber, sact_GetMainSurfaceNumber), \
 	    HLL_EXPORT(Update, sact_Update), \
 	    HLL_EXPORT(Effect, sact_Effect), \
-	    HLL_EXPORT(EffectSetMask, SACT2_EffectSetMask), \
-	    HLL_TODO_EXPORT(EffectSetMaskSP, SACT2_EffectSetMaskSP), \
+	    HLL_EXPORT(EffectSetMask, sact_EffectSetMask), \
+	    HLL_EXPORT(EffectSetMaskSP, sact_EffectSetMaskSP), \
 	    HLL_EXPORT(QuakeScreen, sact_QuakeScreen), \
 	    HLL_TODO_EXPORT(QUAKE_SET_CROSS, SACT2_QUAKE_SET_CROSS), \
 	    HLL_TODO_EXPORT(QUAKE_SET_ROTATION, SACT2_QUAKE_SET_ROTATION), \
@@ -917,6 +1045,7 @@ HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, 
 	    HLL_EXPORT(SP_TextClear, sact_SP_TextClear), \
 	    HLL_EXPORT(SP_TextHome, sact_SP_TextHome), \
 	    HLL_EXPORT(SP_TextNewLine, sact_SP_TextNewLine), \
+	    HLL_EXPORT(SP_TextScroll, sact_SP_TextScroll), \
 	    HLL_TODO_EXPORT(SP_TextBackSpace, SACT2_SP_TextBackSpace), \
 	    HLL_EXPORT(SP_TextCopy, sact_SP_TextCopy), \
 	    HLL_EXPORT(SP_GetTextHomeX, sact_SP_GetTextHomeX), \
@@ -938,7 +1067,7 @@ HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, 
 	    HLL_EXPORT(Mouse_GetWheel, mouse_get_wheel), \
 	    HLL_EXPORT(Joypad_ClearKeyDownFlag, sact_Joypad_ClearKeyDownFlag), \
 	    HLL_EXPORT(Joypad_IsKeyDown, sact_Joypad_IsKeyDown), \
-	    HLL_TODO_EXPORT(Joypad_GetNumof, SACT2_Joypad_GetNumof), \
+	    HLL_EXPORT(Joypad_GetNumof, sact_Joypad_GetNumof), \
 	    HLL_EXPORT(JoypadQuake_Set, SACT2_JoypadQuake_Set), \
 	    HLL_EXPORT(Joypad_GetAnalogStickStatus, sact_Joypad_GetAnalogStickStatus), \
 	    HLL_EXPORT(Joypad_GetDigitalStickStatus, sact_Joypad_GetDigitalStickStatus), \
@@ -979,8 +1108,8 @@ HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, 
 	    HLL_EXPORT(Music_GetSampleLength, bgm_get_sample_length), \
 	    HLL_EXPORT(Music_Seek, bgm_seek), \
 	    HLL_EXPORT(Music_GetSampleData, SACT2_Music_GetSampleData), \
-	    HLL_EXPORT(Music_MillisecondsToSamples, SACT2_Music_MillisecondsToSamples), \
-	    HLL_EXPORT(Music_GetFormat, SACT2_Music_GetFormat), \
+	    HLL_EXPORT(Music_MillisecondsToSamples, sact_Music_MillisecondsToSamples), \
+	    HLL_EXPORT(Music_GetFormat, sact_Music_GetFormat), \
 	    HLL_EXPORT(FFT_rdft, SACT2_FFT_rdft), \
 	    HLL_EXPORT(FFT_hanning_window, SACT2_FFT_hanning_window), \
 	    HLL_EXPORT(Music_AnalyzeSampleData, SACT2_Music_AnalyzeSampleData), \
@@ -1002,13 +1131,13 @@ HLL_WARN_UNIMPLEMENTED(0, int, SACT2, Music_AnalyzeSampleData, struct page **l, 
 	    HLL_EXPORT(Sound_GetVolume, wav_get_volume), \
 	    HLL_EXPORT(Sound_GetTimeLength, wav_get_time_length), \
 	    HLL_EXPORT(Sound_GetGroupNum, wav_get_group_num), \
-	    HLL_TODO_EXPORT(Sound_PrepareFromFile, SACT2_Sound_PrepareFromFile), \
+	    HLL_EXPORT(Sound_PrepareFromFile, sact_Sound_PrepareFromFile), \
 	    HLL_EXPORT(System_GetDate, get_date), \
 	    HLL_EXPORT(System_GetTime, get_time), \
-	    HLL_TODO_EXPORT(CG_RotateRGB, SACT2_CG_RotateRGB), \
+	    HLL_EXPORT(CG_RotateRGB, sact_CG_RotateRGB), \
 	    HLL_EXPORT(CG_BlendAMapBin, sact_CG_BlendAMapBin), \
 	    HLL_TODO_EXPORT(Debug_Pause, SACT2_Debug_Pause), \
-	    HLL_TODO_EXPORT(Debug_GetFuncStack, SACT2_Debug_GetFuncStack), \
+	    HLL_EXPORT(Debug_GetFuncStack, sact_Debug_GetFuncStack), \
 	    HLL_EXPORT(SP_GetAMapValue, sact_SP_GetAMapValue), \
 	    HLL_EXPORT(SP_GetPixelValue, sact_SP_GetPixelValue), \
 	    HLL_EXPORT(SP_SetBrightness, sact_SP_SetBrightness), \

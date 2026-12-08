@@ -2552,6 +2552,27 @@ void vm_stack_trace(void)
 	}
 }
 
+struct string *vm_get_func_stack(int nest)
+{
+	struct string *out = string_ref(&EMPTY_STRING);
+	if (!ain || call_stack_ptr <= 0)
+		return out;
+	int limit = (nest >= 0) ? (nest + 1) : call_stack_ptr;
+	if (limit > call_stack_ptr)
+		limit = call_stack_ptr;
+	// Shift-JIS left arrow '←' (0x81 0xa9), matching SACT2.dll @ 0x10036758
+	static const char arrow[] = "\x81\xa9";
+	for (int i = 0; i < limit; i++) {
+		int fno = call_stack[call_stack_ptr - 1 - i].fno;
+		if (fno >= 0 && fno < ain->nr_functions && ain->functions[fno].name) {
+			const char *name = ain->functions[fno].name;
+			string_append_cstr(&out, name, strlen(name));
+			string_append_cstr(&out, arrow, sizeof(arrow) - 1);
+		}
+	}
+	return out;
+}
+
 _Noreturn void _vm_error(const char *fmt, ...)
 {
 	va_list ap;
