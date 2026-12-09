@@ -447,6 +447,16 @@ bool joy_key_is_down(uint8_t code)
 	}
 }
 
+int joy_get_numof(void)
+{
+	int count = 0;
+	for (int i = 0; i < MAX_CONTROLLERS; i++) {
+		if (controllers[i])
+			count++;
+	}
+	return count;
+}
+
 static float joy_calc_deg(int x, int y)
 {
 	// calculate angle (degrees)

@@ -445,7 +445,7 @@ static void ain_audit(FILE *f, struct ain *ain)
 		uint16_t opcode = LittleEndian_getW(ain->code, addr);
 		const struct instruction *instr = &instructions[opcode];
 		if (opcode >= NR_OPCODES) {
-			ERROR("0x%08zx: Invalid/unknown opcode: %x", opcode);
+			ERROR("0x%08zx: Invalid/unknown opcode: %x", addr, opcode);
 		}
 		if (!instr->implemented) {
 			fprintf(f, "0x%08zx: %s (unimplemented instruction)\n", addr, instr->name);

@@ -64,6 +64,7 @@ struct movie_context {
 	int bytes_per_sample;
 	int voice;
 	int volume;
+	bool stopped;
 
 	// Time keeping data. Written by audio handler and referenced by video
 	// handler (i.e. we sync the video to the audio).
@@ -296,6 +297,7 @@ void movie_free(struct movie_context *mc)
 
 bool movie_play(struct movie_context *mc)
 {
+	mc->stopped = false;
 	// Start the audio stream.
 	mc->stream_time = 0.0;
 	mc->wall_time_ms = SDL_GetTicks();
@@ -323,8 +325,21 @@ bool movie_play(struct movie_context *mc)
 	return true;
 }
 
+void movie_stop(struct movie_context *mc)
+{
+	if (!mc)
+		return;
+	if (mc->voice >= 0) {
+		mixer_stream_stop(mc->voice);
+		mc->voice = -1;
+	}
+	mc->stopped = true;
+}
+
 bool movie_draw(struct movie_context *mc, struct sact_sprite *sprite)
 {
+	if (mc->stopped)
+		return false;
 	struct texture *texture;
 	if (sprite) {
 		texture = sprite_get_texture(sprite);
@@ -382,7 +397,7 @@ bool movie_draw(struct movie_context *mc, struct sact_sprite *sprite)
 
 bool movie_is_end(struct movie_context *mc)
 {
-	return mc->video.finished && mc->audio.finished;
+	return mc->stopped || (mc->video.finished && mc->audio.finished);
 }
 
 int movie_get_position(struct movie_context *mc)

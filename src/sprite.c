@@ -433,6 +433,27 @@ void sprite_text_new_line(struct sact_sprite *sp, int size)
 	sprite_dirty(sp);
 }
 
+void sprite_text_scroll(struct sact_sprite *sp, int dx, int dy)
+{
+	if (!sp || !sp->text.texture.handle || (!dx && !dy))
+		return;
+	int w = sp->text.texture.w;
+	int h = sp->text.texture.h;
+	Texture tmp = {0};
+	gfx_init_texture_rgba(&tmp, w, h, COLOR(0, 0, 0, 0));
+	int sx = dx < 0 ? -dx : 0;
+	int sy = dy < 0 ? -dy : 0;
+	int tx = dx > 0 ? dx : 0;
+	int ty = dy > 0 ? dy : 0;
+	int cw = w - abs(dx);
+	int ch = h - abs(dy);
+	if (cw > 0 && ch > 0)
+		gfx_copy_with_alpha_map(&tmp, tx, ty, &sp->text.texture, sx, sy, cw, ch);
+	gfx_delete_texture(&sp->text.texture);
+	sp->text.texture = tmp;
+	sprite_dirty(sp);
+}
+
 void sprite_text_copy(struct sact_sprite *dsp, struct sact_sprite *ssp)
 {
 	sprite_text_clear(dsp);

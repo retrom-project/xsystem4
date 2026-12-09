@@ -78,5 +78,6 @@ int channel_reverse_LR(struct channel *ch);
 int channel_get_volume(struct channel *ch);
 int channel_get_time_length(struct channel *ch);
 int channel_get_data_no(struct channel *ch);
+int channel_get_format(struct channel *ch, int *samples_per_sec, int *bits_per_sample, int *channels);
 
 #endif /* SYSTEM4_MIXER_H */

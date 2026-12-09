@@ -123,6 +123,7 @@ void sprite_text_draw(struct sact_sprite *sp, struct string *text, struct text_s
 void sprite_text_clear(struct sact_sprite *sp);
 void sprite_text_home(struct sact_sprite *sp, int size);
 void sprite_text_new_line(struct sact_sprite *sp, int size);
+void sprite_text_scroll(struct sact_sprite *sp, int dx, int dy);
 void sprite_text_copy(struct sact_sprite *dsp, struct sact_sprite *ssp);
 static inline int sprite_get_text_home_x(struct sact_sprite *sp) { return sp->text.home.x; }
 static inline int sprite_get_text_home_y(struct sact_sprite *sp) { return sp->text.home.y; }

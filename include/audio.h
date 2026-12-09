@@ -112,6 +112,7 @@ int wav_get_volume(int id);
 int bgm_get_volume(int id);
 int wav_get_time_length(int id);
 int bgm_get_time_length(int id);
+int bgm_get_format(int id, int *samples_per_sec, int *bits_per_sample, int *channels);
 int wav_get_data_length(int no);
 int bgm_get_data_length(int no);
 int wav_get_group_num(int id);

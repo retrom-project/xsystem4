@@ -36,6 +36,7 @@ bool scene_is_dirty = true;
 static TAILQ_HEAD(listhead, sprite) sprite_list = TAILQ_HEAD_INITIALIZER(sprite_list);
 
 static Texture wp = {0};
+static SDL_Color wp_color = { 0, 0, 0, 255 };
 
 void scene_register_sprite(struct sprite *sp)
 {
@@ -110,6 +111,7 @@ int scene_set_wp(int cg_no) {
 
 int scene_set_wp_color(int r, int g, int b)
 {
+	wp_color = (SDL_Color) { .r = r, .g = g, .b = b, .a = 255 };
 	gfx_set_clear_color(r, g, b, 255);
 	scene_dirty();
 	return 1;
@@ -123,6 +125,18 @@ int scene_set_wp_texture(Texture *tex)
 
 	scene_dirty();
 	return 1;
+}
+
+Texture *scene_get_wp_texture(void)
+{
+	return wp.handle ? &wp : NULL;
+}
+
+void scene_get_wp_color(int *r, int *g, int *b)
+{
+	if (r) *r = wp_color.r;
+	if (g) *g = wp_color.g;
+	if (b) *b = wp_color.b;
 }
 
 void scene_set_sprite_z(struct sprite *sp, int z)

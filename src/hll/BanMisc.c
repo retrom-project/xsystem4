@@ -160,11 +160,13 @@ static int BanMisc_LoadStruct(struct page **_page, struct string *file_name)
 
 HLL_WARN_UNIMPLEMENTED( , void, BanMisc, Init, void *imainsystem);
 
-static void BanMisc_FadePlay(int ch, int num, int time, int volume, int loop)
+static void BanMisc_FadePlay(int ch, int num, int time, int volume, possibly_unused int loop)
 {
-	bgm_prepare(ch, num);
+	if (!bgm_prepare(ch, num))
+		return;
+	bgm_fade(ch, 0, 0, false);
+	bgm_fade(ch, time, volume, false);
 	bgm_play(ch);
-	// TODO: fading
 }
 
 static int BanMisc_IsPlay(int ch)
@@ -182,7 +184,10 @@ static void BanMisc_Fade(int ch, int time, int volume, int stopFlag)
 	bgm_fade(ch, time, volume, stopFlag);
 }
 
-HLL_WARN_UNIMPLEMENTED(0, int, BanMisc, IsFade, int ch);
+static int BanMisc_IsFade(int ch)
+{
+	return bgm_is_fading(ch);
+}
 
 static int BanMisc_SoundLoad(int ch, int num)
 {
@@ -191,8 +196,8 @@ static int BanMisc_SoundLoad(int ch, int num)
 
 static void BanMisc_SoundPlay(int ch, int loop)
 {
-	if (loop != 1)
-		WARNING("sound loop is not supported");
+	if (loop >= 0)
+		wav_set_loop_count(ch, loop);
 	wav_play(ch);
 }
 

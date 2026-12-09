@@ -15,6 +15,7 @@
  */
 
 #include <assert.h>
+#include <string.h>
 
 #include "system4.h"
 #include "system4/cg.h"
@@ -274,7 +275,14 @@ static void Gpx2Plus_BlendAMap(int destSurface, int dx, int dy, int srcSurface, 
 
 // void BlendAMapSrcOnly(int nDestSurface, int nDx, int nDy, int nSrcSurface, int nSx, int nSy, int nWidth, int nHeight);
 // void BlendAMapColor(int nDestSurface, int nDx, int nDy, int nSrcSurface, int nSx, int nSy, int nWidth, int nHeight, int nR, int nG, int nB);
-HLL_WARN_UNIMPLEMENTED( , void, Gpx2Plus, BlendAMapColorAlpha, int destSurface, int dx, int dy, int srcSurface, int sx, int sy, int width, int height, int r, int g, int b, int alpha);
+static void Gpx2Plus_BlendAMapColorAlpha(int destSurface, int dx, int dy, int srcSurface, int sx, int sy, int width, int height, int r, int g, int b, int alpha)
+{
+	struct texture *dst = get_texture(destSurface);
+	struct texture *src = get_texture(srcSurface);
+	if (!dst || !src)
+		return;
+	gfx_blend_amap_color_alpha(dst, dx, dy, src, sx, sy, width, height, r, g, b, alpha);
+}
 
 static void Gpx2Plus_BlendAMapAlpha(int destSurface, int dx, int dy, int srcSurface, int sx, int sy, int width, int height, int alpha)
 {
@@ -343,7 +351,7 @@ static void Gpx2Plus_CopyStretchBlendAMap(int surface, int dx, int dy, int dWidt
 	struct texture *src = get_texture(srcSurface);
 	if (!dst || !src)
 		return;
-	gfx_copy_stretch_amap(dst, dx, dy, dWidth, dHeight, src, sx, sy, sWidth, sHeight);
+	gfx_copy_stretch_blend_amap(dst, dx, dy, dWidth, dHeight, src, sx, sy, sWidth, sHeight);
 }
 
 // void StretchBlendScreen2x2(int nDestSurface, int nDx, int nDy, int nSrcSurface, int nSx, int nSy, int nWidth, int nHeight);
@@ -396,7 +404,14 @@ static void Gpx2Plus_CopyReverseAMapLR(int destSurface, int dx, int dy, int srcS
 	gfx_copy_reverse_amap_LR(dst, dx, dy, src, sx, sy, width, height);
 }
 
-// void CopyReverseAMapUD(int nDestSurface, int nDx, int nDy, int nSrcSurface, int nSx, int nSy, int nWidth, int nHeight);
+static void Gpx2Plus_CopyReverseAMapUD(int destSurface, int dx, int dy, int srcSurface, int sx, int sy, int width, int height)
+{
+	struct texture *dst = get_texture(destSurface);
+	struct texture *src = get_texture(srcSurface);
+	if (!dst || !src)
+		return;
+	gfx_copy_reverse_amap_UD(dst, dx, dy, src, sx, sy, width, height);
+}
 // void BlendScreenWDS(int nWriteSurface, int nWx, int nWy, int nDestSurface, int nDx, int nDy, int nSrcSurface, int nSx, int nSy, int nWidth, int nHeight);
 
 // void SetClickCancelFlag(int nFlag);
@@ -470,7 +485,11 @@ static void Gpx2Plus_SetFontColor(int r, int g, int b)
 	gfx_set_font_color((SDL_Color) { .r = r, .g = g, .b = b, .a = 255 });
 }
 
-// string GetFontName(void);
+static struct string *Gpx2Plus_GetFontName(void)
+{
+	const char *name = gfx_get_font_name();
+	return make_string(name, strlen(name));
+}
 
 static void Gpx2Plus_GetFontColor(int *r, int *g, int *b)
 {
@@ -694,7 +713,7 @@ static int fullscreen_effect(int effect, int dst_surf, int src_surf, int ms)
 	for (int i = 0; i < ms; i += 16) {
 		effect_update_texture(effect, dst, old, new, (float)i / (float)ms);
 		Gpx2Plus_Update(0, 0, config.view_width, config.view_height);
-		SDL_Delay(16);
+		vm_sleep(16);
 	}
 	effect_update_texture(effect, dst, old, new, 1.0);
 	Gpx2Plus_Update(0, 0, config.view_width, config.view_height);
@@ -741,7 +760,7 @@ static int Gpx2Plus_EffectCopy(int effect, int wx, int wy,
 	for (int i = 0; i < totalTime; i += 16) {
 		effect_func(&params, (float)i / (float)totalTime);
 		Gpx2Plus_Update(wx, wy, width, height);
-		SDL_Delay(16);
+		vm_sleep(16);
 	}
 	effect_func(&params, 1.0);
 	Gpx2Plus_Update(wx, wy, width, height);
@@ -806,7 +825,7 @@ HLL_LIBRARY(Gpx2Plus,
 			HLL_EXPORT(CopyReverseLR, Gpx2Plus_CopyReverseLR),
 			HLL_EXPORT(CopyReverseUD, Gpx2Plus_CopyReverseUD),
 			HLL_EXPORT(CopyReverseAMapLR, Gpx2Plus_CopyReverseAMapLR),
-			// HLL_EXPORT(CopyReverseAMapUD, Gpx2Plus_CopyReverseAMapUD),
+			HLL_EXPORT(CopyReverseAMapUD, Gpx2Plus_CopyReverseAMapUD),
 			// HLL_EXPORT(BlendScreenWDS, Gpx2Plus_BlendScreenWDS),
 			HLL_EXPORT(EffectCopy, Gpx2Plus_EffectCopy),
 			// HLL_EXPORT(SetClickCancelFlag, Gpx2Plus_SetClickCancelFlag),
@@ -821,7 +840,7 @@ HLL_LIBRARY(Gpx2Plus,
 			HLL_EXPORT(SetFontSpace, Gpx2Plus_SetFontSpace),
 			HLL_EXPORT(SetFontColor, Gpx2Plus_SetFontColor),
 			HLL_EXPORT(GetFontSize, gfx_get_font_size),
-			// HLL_EXPORT(GetFontName, Gpx2Plus_GetFontName),
+			HLL_EXPORT(GetFontName, Gpx2Plus_GetFontName),
 			HLL_EXPORT(GetFontWeight, gfx_get_font_weight),
 			HLL_EXPORT(GetFontUnderline, gfx_get_font_underline),
 			HLL_EXPORT(GetFontStrikeOut, gfx_get_font_strikeout),

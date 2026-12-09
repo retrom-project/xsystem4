@@ -14,6 +14,7 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <string.h>
 #include "system4.h"
 #include "system4/fnl.h"
 #include "system4/hashtable.h"
@@ -412,9 +413,16 @@ int gfx_get_font_size(void)
 	return font_metrics.size;
 }
 
+static const char sjis_mincho_name[] = { 0x82, 0x6c, 0x82, 0x72, 0x20, 0x96, 0xbe, 0x92, 0xa9, 0 };
+static const char sjis_gothic_name[] = { 0x82, 0x6c, 0x82, 0x72, 0x20, 0x83, 0x53, 0x83, 0x56, 0x83, 0x62, 0x83, 0x4e, 0 };
+static char current_font_name[128] = { 0x82, 0x6c, 0x82, 0x72, 0x20, 0x83, 0x53, 0x83, 0x56, 0x83, 0x62, 0x83, 0x4e, 0 };
+
 bool gfx_set_font_face(enum font_face face)
 {
 	font_metrics.face = face;
+	const char *name = (face == FONT_MINCHO) ? sjis_mincho_name : sjis_gothic_name;
+	strncpy(current_font_name, name, sizeof(current_font_name) - 1);
+	current_font_name[sizeof(current_font_name) - 1] = '\0';
 	return true;
 }
 
@@ -480,13 +488,20 @@ SDL_Color gfx_get_font_color(void)
 
 void gfx_set_font_name(const char *name)
 {
-	static const char mincho_name[] = { 0x82, 0x6c, 0x82, 0x72, 0x20, 0x96, 0xbe, 0x92, 0xa9, 0 };
-	static const char gothic_name[] = { 0x82, 0x6c, 0x82, 0x72, 0x20, 0x83, 0x53, 0x83, 0x56, 0x83, 0x62, 0x83, 0x4e, 0 };
-	if (!strcmp(name, mincho_name)) {
+	if (!name)
+		return;
+	strncpy(current_font_name, name, sizeof(current_font_name) - 1);
+	current_font_name[sizeof(current_font_name) - 1] = '\0';
+	if (!strcmp(name, sjis_mincho_name)) {
 		font_metrics.face = FONT_MINCHO;
-	} else if (!strcmp(name, gothic_name)) {
+	} else if (!strcmp(name, sjis_gothic_name)) {
 		font_metrics.face = FONT_GOTHIC;
 	} else {
 		WARNING("Unhandled font name: \"%s\"", display_sjis0(name));
 	}
+}
+
+const char *gfx_get_font_name(void)
+{
+	return current_font_name;
 }

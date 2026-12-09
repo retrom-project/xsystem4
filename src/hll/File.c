@@ -337,6 +337,7 @@ static int File_Delete(struct string *name)
 	char *path = unix_path(name->text);
 	if (remove_utf8(path)) {
 		WARNING("remove: %s", strerror(errno));
+		free(path);
 		return 0;
 	}
 	free(path);
@@ -353,7 +354,103 @@ static int File_MakeDirectory(struct string *name)
 	return 1;
 }
 
-//int File_Copy(struct string *src, struct string *dst);
+static bool copy_regular_file(const char *src_path, const char *dst_path, const ustat *src_st)
+{
+	ustat dst_st;
+	if (stat_utf8(dst_path, &dst_st) == 0) {
+		if (S_ISDIR(dst_st.st_mode))
+			return false;
+#ifndef _WIN32
+		if (src_st->st_dev == dst_st.st_dev && src_st->st_ino == dst_st.st_ino)
+			return true;
+#endif
+	}
+
+	FILE *in = file_open_utf8(src_path, "rb");
+	if (!in) {
+		WARNING("File.Copy: failed to open '%s': %s", display_utf0(src_path), strerror(errno));
+		return false;
+	}
+	FILE *out = file_open_utf8(dst_path, "wb");
+	if (!out) {
+		WARNING("File.Copy: failed to open '%s': %s", display_utf0(dst_path), strerror(errno));
+		fclose(in);
+		return false;
+	}
+
+	uint8_t buf[65536];
+	bool ok = true;
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+		if (fwrite(buf, 1, n, out) != n) {
+			ok = false;
+			break;
+		}
+	}
+	if (ferror(in) || ferror(out))
+		ok = false;
+
+	if (fclose(out) != 0)
+		ok = false;
+	fclose(in);
+	return ok;
+}
+
+static bool copy_path_recursive(const char *src_path, const char *dst_path, int depth)
+{
+	if (depth > 64)
+		return false;
+
+	ustat st;
+	if (stat_utf8(src_path, &st) < 0)
+		return false;
+
+	if (!S_ISDIR(st.st_mode))
+		return copy_regular_file(src_path, dst_path, &st);
+
+	if (mkdir_p(dst_path) != 0)
+		return false;
+
+	UDIR *dir = opendir_utf8(src_path);
+	if (!dir)
+		return false;
+
+	bool ok = true;
+	char *entry;
+	while ((entry = readdir_utf8(dir)) != NULL) {
+		if (!strcmp(entry, ".") || !strcmp(entry, "..")) {
+			free(entry);
+			continue;
+		}
+		char *child_src = path_join(src_path, entry);
+		char *child_dst = path_join(dst_path, entry);
+		free(entry);
+		if (!copy_path_recursive(child_src, child_dst, depth + 1)) {
+			free(child_src);
+			free(child_dst);
+			ok = false;
+			break;
+		}
+		free(child_src);
+		free(child_dst);
+	}
+	closedir_utf8(dir);
+	return ok;
+}
+
+static int File_Copy(struct string *src, struct string *dst)
+{
+	if (!src || !dst || !src->size || !dst->size)
+		return 0;
+
+	char *src_path = unix_path(src->text);
+	char *dst_path = unix_path(dst->text);
+	bool ok = copy_path_recursive(src_path, dst_path, 0);
+	free(src_path);
+	free(dst_path);
+	return ok ? 1 : 0;
+}
+
 //int File_SetFind(struct string *name);
 //int File_GetFind(struct string **name);
 
@@ -362,7 +459,7 @@ HLL_LIBRARY(File,
 	    HLL_EXPORT(Close, File_Close),
 	    HLL_EXPORT(Read, File_Read),
 	    HLL_EXPORT(Write, File_Write),
-	    //HLL_EXPORT(Copy, File_Copy),
+	    HLL_EXPORT(Copy, File_Copy),
 	    HLL_EXPORT(Delete, File_Delete),
 	    HLL_EXPORT(GetTime, File_GetTime),
 	    //HLL_EXPORT(SetFind, File_SetFind),

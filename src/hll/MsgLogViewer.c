@@ -14,8 +14,10 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include "vm.h"
+#include "vm/heap.h"
 #include "vm/page.h"
 #include "system4/string.h"
 #include "hll.h"
@@ -47,23 +49,6 @@ static void MsgLogViewer_Clear(void)
 	log_viewer_i = 0;
 }
 
-HLL_WARN_UNIMPLEMENTED( , void, MsgLogViewer, Add, struct page *log);
-
-static void MsgLogViewer_Get(int index, struct page **log)
-{
-	// ???
-	if ((size_t)index >= log_viewer_i) {
-		(*log)->values[0].i = vm_string_ref(&EMPTY_STRING);
-		(*log)->values[1].i = 0;
-		(*log)->values[2].i = 0;
-		return;
-	}
-
-	(*log)->values[0].i = vm_string_ref(log_viewer[index].text);
-	(*log)->values[1].i = 0;
-	(*log)->values[2].i = 0;
-}
-
 static void log_viewer_alloc(void)
 {
 	if (log_viewer_i < log_viewer_size)
@@ -84,26 +69,88 @@ static void log_viewer_push(struct string *s, int voice, int separator)
 	};
 }
 
-int MsgLogManager_Numof(void);
+static void MsgLogViewer_Add(struct page *log)
+{
+	if (!log || log->nr_vars < 3)
+		return;
+	struct string *text = string_index_valid(log->values[0].i)
+		? heap_get_string(log->values[0].i)
+		: &EMPTY_STRING;
+	log_viewer_push(text, log->values[1].i, log->values[2].i);
+}
+
+static void set_log_page(struct page *log, struct string *text, int voice, int separator)
+{
+	if (!log || log->nr_vars < 3)
+		return;
+	if (string_index_valid(log->values[0].i)) {
+		heap_string_assign(log->values[0].i, text);
+	} else {
+		log->values[0].i = vm_string_ref(text);
+	}
+	log->values[1].i = voice;
+	log->values[2].i = separator;
+}
+
+static void MsgLogViewer_Get(int index, struct page **log)
+{
+	if (!log || !*log)
+		return;
+	if (index < 0 || (size_t)index >= log_viewer_i) {
+		set_log_page(*log, &EMPTY_STRING, 0, 0);
+		return;
+	}
+
+	set_log_page(*log, log_viewer[index].text, log_viewer[index].voice, log_viewer[index].separator);
+}
 
 static void MsgLogViewer_ConvertFromMsgLogManager(possibly_unused int msg_log_manager)
 {
 	int log_size = MsgLogManager_Numof();
 	MsgLogViewer_Clear();
 
+	struct string *cur_text = string_ref(&EMPTY_STRING);
+	int cur_voice = 0;
+	bool has_text = false;
+
 	for (int i = 0; i < log_size; i++) {
-		if (msg_log[i].data_type == MSG_LOG_INT) {
-			if (msg_log[i].type == 1102) {
-				log_viewer_push(&EMPTY_STRING, 0, 0);
+		switch (msg_log[i].type) {
+		case 1001:
+			if (msg_log[i].data_type == MSG_LOG_STRING && msg_log[i].s) {
+				string_append(&cur_text, msg_log[i].s);
+				has_text = true;
 			}
-		}
-		if (msg_log[i].data_type == MSG_LOG_STRING) {
-			log_viewer_push(msg_log[i].s, 0, 0);
+			break;
+		case 1101:
+			log_viewer_push(cur_text, cur_voice, 0);
+			free_string(cur_text);
+			cur_text = string_ref(&EMPTY_STRING);
+			break;
+		case 1102:
+		case 1105:
+			if (has_text) {
+				log_viewer_push(cur_text, cur_voice, 0);
+				log_viewer_push(&EMPTY_STRING, 0, 1);
+				has_text = false;
+			}
+			cur_voice = 0;
+			free_string(cur_text);
+			cur_text = string_ref(&EMPTY_STRING);
+			break;
+		case 1211:
+			if (msg_log[i].data_type == MSG_LOG_INT)
+				cur_voice = msg_log[i].i;
+			break;
+		default:
+			break;
 		}
 	}
+
+	free_string(cur_text);
 }
 
 HLL_LIBRARY(MsgLogViewer,
+	    HLL_EXPORT(_ModuleFini, MsgLogViewer_Clear),
 	    HLL_EXPORT(Numof, MsgLogViewer_Numof),
 	    HLL_EXPORT(Clear, MsgLogViewer_Clear),
 	    HLL_EXPORT(Add, MsgLogViewer_Add),
