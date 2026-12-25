@@ -20,6 +20,7 @@
 #include "gfx/font.h"
 #include "hll.h"
 #include "id_pool.h"
+#include "retrom_text_hook.h"
 #include "vmSurface.h"
 #include "xsystem4.h"
 
@@ -133,7 +134,9 @@ static int vmDrawMsg_AddMsg(int handle, struct string *s)
 	struct vm_drawmsg *dm = id_pool_get(&pool, handle);
 	if (!dm)
 		return 0;
-	string_append(&dm->text, s);
+	struct string *tr = retrom_text_hook_translate_render_string(s);
+	string_append(&dm->text, tr);
+	free_string(tr);
 	return 1;
 }
 

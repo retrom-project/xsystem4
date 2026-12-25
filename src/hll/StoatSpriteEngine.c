@@ -15,6 +15,7 @@
  */
 
 #include <math.h>
+#include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
 
@@ -31,6 +32,7 @@
 #include "queue.h"
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "sact.h"
 #include "vm/page.h"
 #include "xsystem4.h"
@@ -93,26 +95,14 @@ struct text_style text_sprite_ts = {
 	.font_size = NULL,
 };
 
-static int extract_sjis_char(char *src, char *dst)
-{
-	if (SJIS_2BYTE(*src)) {
-		dst[0] = src[0];
-		dst[1] = src[1];
-		dst[2] = '\0';
-		return 2;
-	}
-	dst[0] = src[0];
-	dst[1] = '\0';
-	return 1;
-}
-
 bool StoatSpriteEngine_SP_SetTextSprite(int sp_no, struct string *text)
 {
 	if (text->size < 1)
 		return false;
 
-	char s[3];
-	extract_sjis_char(text->text, s);
+	char s[8];
+	bool in_utf8 = false;
+	retrom_extract_char(text->text, &in_utf8, s, sizeof(s));
 	int w = ceilf(gfx_size_char(&text_sprite_ts, s));
 	int h = text_sprite_ts.size;
 	// XXX: System40.exe lies about the height of half-width characters.
@@ -479,11 +469,14 @@ static bool StoatSpriteEngine_MultiSprite_SetText(int type, int n, struct string
 	struct multisprite *ms = multisprite_get(type, n);
 	if (!ms) return false;
 
-	int w = text->size * (ms->ts.size/2);
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(text->text, &owned);
+	int w = max(1, (int)ceilf(gfx_size_text(&ms->ts, render_text)));
 	int h = ms->ts.size;
 	sprite_init_color(&ms->sp, w, h, 0, 0, 0, 0);
 	sprite_get_texture(&ms->sp); // XXX: force initialization of texture
-	gfx_render_text(&ms->sp.texture, 0.0f, 0, text->text, &ms->ts, false);
+	gfx_render_text(&ms->sp.texture, 0.0f, 0, (char *)render_text, &ms->ts, false);
+	free(owned);
 	sprite_dirty(&ms->sp);
 
 	ms->cg = 1;

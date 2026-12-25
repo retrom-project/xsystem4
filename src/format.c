@@ -19,6 +19,7 @@
 #include "system4.h"
 #include "system4/ain.h"
 #include "system4/string.h"
+#include "retrom_text_hook.h"
 #include "vm.h"
 #include "vm/heap.h"
 
@@ -147,7 +148,7 @@ static void append_fmt(struct string **s, struct fmt_spec *spec, union vm_value 
 		break;
 	case FMT_STRING: {
 		struct string *val = heap_get_string(arg.i);
-		int pad_len = spec->padding - val->size;
+		int pad_len = spec->padding - retrom_str_display_bytes(val);
 		if (pad_len > 0) {
 			for (int i = 0; i < pad_len; i++) {
 				string_push_back(s, ' ');
@@ -158,7 +159,7 @@ static void append_fmt(struct string **s, struct fmt_spec *spec, union vm_value 
 		break;
 	}
 	case FMT_CHAR:
-		string_push_back(s, arg.i);
+		retrom_string_push_back(s, arg.i);
 		break;
 	case FMT_BOOL:
 		if (arg.i)

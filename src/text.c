@@ -14,6 +14,7 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include "system4.h"
 #include "system4/fnl.h"
@@ -23,6 +24,7 @@
 
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "xsystem4.h"
 
 /*
@@ -60,17 +62,26 @@ static struct font *load_font(enum font_face type)
 	};
 
 	struct font *font;
-	// user specified font
+	bool font_priority = retrom_text_hook_font_priority();
+	const char *cjk_fallback = config.cjk_font_path;
+
+	// user / game specified font (with SC coverage probe & CJK per-glyph fallback)
 	if (config.font_paths[type]) {
-		if ((font = ft_font_load(config.font_paths[type])))
+		if ((font = ft_font_load_with_fallback(config.font_paths[type], cjk_fallback, font_priority)))
 			return font;
 		WARNING("Failed to load font '%s'; using the default font", config.font_paths[type]);
 	}
+	// host CJK fallback font
+	if (cjk_fallback) {
+		if ((font = ft_font_load_with_fallback(cjk_fallback, NULL, false)))
+			return font;
+		WARNING("Failed to load CJK fallback font '%s'; using default font", cjk_fallback);
+	}
 	// installed default font
-	if ((font = ft_font_load(default_font_paths[type])))
+	if ((font = ft_font_load_with_fallback(default_font_paths[type], cjk_fallback, font_priority)))
 		return font;
 	// local default font
-	if ((font = ft_font_load(local_font_paths[type])))
+	if ((font = ft_font_load_with_fallback(local_font_paths[type], cjk_fallback, font_priority)))
 		return font;
 	ERROR("Failed to load %s font", type == FONT_GOTHIC ? "gothic" : "mincho");
 }
@@ -101,6 +112,10 @@ void gfx_font_init(void)
 static struct font *get_font(unsigned face)
 {
 	if (face > 255) {
+		/* Under font_priority, bypass JP-only .fnl bitmap fonts so Simplified Chinese
+		 * glyphs render cleanly via the SC-probed / host CJK FreeType font. */
+		if (retrom_text_hook_font_priority())
+			return font_ttf[FONT_GOTHIC];
 		face -= 256;
 		if (face >= MAX_FNL_FONTS || !font_fnl[face]) {
 			WARNING("Invalid fnl face: %u", face);
@@ -148,12 +163,10 @@ static float font_size_char(struct font_size *size, uint32_t code)
 	return size->font->size_char(size, code);
 }
 
-static uint32_t char_to_code(const char *ch, enum charmap charmap)
+static uint32_t apply_unicode_hacks(uint32_t c, bool is_utf8)
 {
-	if (charmap == CHARMAP_SJIS)
-		return sjis_code(ch);
-	int c;
-	sjis_char2unicode(ch, &c);
+	if (is_utf8)
+		return c;
 	if (c == '^' && game_rance02_mg)
 		return 0xE9; // é
 	// half-width katakana 'no' (ﾉ)
@@ -162,10 +175,37 @@ static uint32_t char_to_code(const char *ch, enum charmap charmap)
 	return c;
 }
 
+static uint32_t vm_char_to_sjis_code(int32_t vm_char)
+{
+	uint32_t u = (uint32_t)vm_char;
+	uint8_t b0 = (uint8_t)(u & 0xFFu);
+	uint8_t b1 = (uint8_t)((u >> 8) & 0xFFu);
+	if (b1 != 0)
+		return ((uint32_t)b0 << 8) | b1;
+	return b0;
+}
+
+static float measure_next_char(struct font_size *size, uint32_t cp, int32_t vm_char, bool is_utf8)
+{
+	if (size->font->charmap == CHARMAP_SJIS) {
+		if (is_utf8 && font_ttf[FONT_GOTHIC]) {
+			struct font_size *fallback = gfx_font_get_size(FONT_GOTHIC, size->size);
+			return font_size_char(fallback, cp);
+		}
+		return font_size_char(size, vm_char_to_sjis_code(vm_char));
+	}
+	return font_size_char(size, apply_unicode_hacks(cp, is_utf8));
+}
+
 float gfx_size_char_unstyled(struct text_style *ts, const char *ch)
 {
 	struct font_size *size = text_style_font_size(ts);
-	return font_size_char(size, char_to_code(ch, size->font->charmap));
+	bool in_utf8 = false;
+	uint32_t cp = 0;
+	int32_t vm_char = 0;
+	bool is_utf8 = false;
+	retrom_text_next_char(ch, &in_utf8, &cp, &vm_char, &is_utf8);
+	return measure_next_char(size, cp, vm_char, is_utf8);
 }
 
 float gfx_size_char(struct text_style *ts, const char *ch)
@@ -185,8 +225,25 @@ float gfx_size_char_extent(struct text_style *ts, const char *ch)
 {
 	float w = gfx_size_char(ts, ch);
 	struct font_size *size = text_style_font_size(ts);
-	uint32_t code = char_to_code(ch, size->font->charmap);
-	struct glyph *glyph = font_get_glyph(size, code, gfx_int_to_font_weight(ts->weight));
+	bool in_utf8 = false;
+	uint32_t cp = 0;
+	int32_t vm_char = 0;
+	bool is_utf8 = false;
+	retrom_text_next_char(ch, &in_utf8, &cp, &vm_char, &is_utf8);
+
+	struct font_size *active_size = size;
+	uint32_t code;
+	if (size->font->charmap == CHARMAP_SJIS) {
+		if (is_utf8 && font_ttf[FONT_GOTHIC]) {
+			active_size = gfx_font_get_size(FONT_GOTHIC, size->size);
+			code = cp;
+		} else {
+			code = vm_char_to_sjis_code(vm_char);
+		}
+	} else {
+		code = apply_unicode_hacks(cp, is_utf8);
+	}
+	struct glyph *glyph = font_get_glyph(active_size, code, gfx_int_to_font_weight(ts->weight));
 	if (!glyph)
 		return w;
 	float glyph_w = glyph->rect.w * config.text_x_scale;
@@ -202,12 +259,22 @@ float gfx_size_text(struct text_style *ts, const char *text)
 		? ts->edge_left + ts->edge_right + ceilf(ts->bold_width)*2
 		: 0.0f;
 	float x = 0.0f;
-	while (*text) {
-		x += font_size_char(size, char_to_code(text, size->font->charmap));
+	bool in_utf8 = false;
+	const char *p = text;
+	while (p && *p) {
+		uint32_t cp = 0;
+		int32_t vm_char = 0;
+		bool is_utf8 = false;
+		const char *next = retrom_text_next_char(p, &in_utf8, &cp, &vm_char, &is_utf8);
+		if (next == p)
+			break;
+		p = next;
+		if (cp == 0 && vm_char == 0)
+			break;
+		x += measure_next_char(size, cp, vm_char, is_utf8);
 		x += edge_advance;
-		text = sjis_skip_char(text);
 	}
-	return x * ts->scale_x;;
+	return x * ts->scale_x;
 }
 
 float gfx_get_actual_font_size(unsigned face, float size)
@@ -226,14 +293,36 @@ float _gfx_render_text(Texture *dst, char *msg, struct text_render_metrics *tm)
 {
 	float pos_x = tm->x;
 	int pos_y = tm->y + tm->font_size->y_offset;
+	bool in_utf8 = false;
+	const char *p = msg;
 
-	while (*msg) {
+	while (p && *p) {
+		uint32_t cp = 0;
+		int32_t vm_char = 0;
+		bool is_utf8 = false;
+		const char *next = retrom_text_next_char(p, &in_utf8, &cp, &vm_char, &is_utf8);
+		if (next == p)
+			break;
+		p = next;
+		if (cp == 0 && vm_char == 0)
+			break;
+
 		pos_x += tm->edge_spacing;
 		// get glyph for character
-		float scale_x = *msg == ' ' ? tm->space_scale_x : tm->scale_x;
-		uint32_t code = char_to_code(msg, tm->font_size->font->charmap);
-		msg += SJIS_2BYTE(*msg) ? 2 : 1;
-		struct glyph *glyph = font_get_glyph(tm->font_size, code, tm->weight);
+		float scale_x = cp == ' ' ? tm->space_scale_x : tm->scale_x;
+		struct font_size *active_size = tm->font_size;
+		uint32_t code;
+		if (active_size->font->charmap == CHARMAP_SJIS) {
+			if (is_utf8 && font_ttf[FONT_GOTHIC]) {
+				active_size = gfx_font_get_size(FONT_GOTHIC, active_size->size);
+				code = cp;
+			} else {
+				code = vm_char_to_sjis_code(vm_char);
+			}
+		} else {
+			code = apply_unicode_hacks(cp, is_utf8);
+		}
+		struct glyph *glyph = font_get_glyph(active_size, code, tm->weight);
 		if (!glyph)
 			continue;
 
@@ -375,6 +464,8 @@ static struct font_metrics font_metrics = {
 
 static void gfx_draw_text(Texture *dst, int x, int y, char *text, enum text_render_mode mode)
 {
+	char *owned = NULL;
+	const char *translated = retrom_text_hook_translate_render_cstr(text, &owned);
 	struct font_size *font_size = gfx_font_get_size(font_metrics.face, font_metrics.size);
 	struct text_render_metrics metrics = {
 		.x = x,
@@ -389,7 +480,8 @@ static void gfx_draw_text(Texture *dst, int x, int y, char *text, enum text_rend
 		.font_size = font_size,
 	};
 	// TODO: underline and strikethrough
-	_gfx_render_text(dst, text, &metrics);
+	_gfx_render_text(dst, (char *)translated, &metrics);
+	free(owned);
 }
 
 void gfx_draw_text_to_amap(Texture *dst, int x, int y, char *text)

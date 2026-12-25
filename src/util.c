@@ -28,6 +28,7 @@
 
 #include "xsystem4.h"
 #include "debugger.h"
+#include "retrom_text_hook.h"
 
 // In a Windows environment, console output should be SJIS-encoded
 // (assuming the user is using Japanese non-unicode locale).
@@ -42,7 +43,7 @@ const char *display_sjis0(const char *sjis)
 #else
 	static char *utf = NULL;
 	free(utf);
-	utf = sjis2utf(sjis, 0);
+	utf = retrom_decode_vm_string_to_utf8(sjis, 0, NULL);
 	return utf;
 #endif
 }
@@ -54,7 +55,7 @@ const char *display_sjis1(const char *sjis)
 #else
 	static char *utf = NULL;
 	free(utf);
-	utf = sjis2utf(sjis, 0);
+	utf = retrom_decode_vm_string_to_utf8(sjis, 0, NULL);
 	return utf;
 #endif
 }
@@ -66,7 +67,7 @@ const char *display_sjis2(const char *sjis)
 #else
 	static char *utf = NULL;
 	free(utf);
-	utf = sjis2utf(sjis, 0);
+	utf = retrom_decode_vm_string_to_utf8(sjis, 0, NULL);
 	return utf;
 #endif
 }

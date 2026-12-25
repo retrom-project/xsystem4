@@ -15,6 +15,7 @@
  */
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "system4.h"
@@ -29,6 +30,7 @@
 #include "gfx/gfx.h"
 #include "gfx/font.h"
 #include "input.h"
+#include "retrom_text_hook.h"
 #include "vm.h"
 #include "xsystem4.h"
 
@@ -501,12 +503,16 @@ static void Gpx2Plus_GetFontColor(int *r, int *g, int *b)
 
 static void Gpx2Plus_MsgAddText(struct string *text)
 {
-	while (msgbuf.len + text->size >= msgbuf.cap) {
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(text->text, &owned);
+	size_t add_len = strlen(render_text);
+	while (msgbuf.len + add_len >= msgbuf.cap) {
 		msgbuf.cap *= 2;
 		msgbuf.text = xrealloc(msgbuf.text, msgbuf.cap);
 	}
-	strcpy(msgbuf.text + msgbuf.len, text->text);
-	msgbuf.len += text->size;
+	memcpy(msgbuf.text + msgbuf.len, render_text, add_len + 1);
+	msgbuf.len += add_len;
+	free(owned);
 }
 
 static void Gpx2Plus_MsgClearText(void)

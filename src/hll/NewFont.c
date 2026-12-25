@@ -17,6 +17,7 @@
 #include <math.h>
 
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "sact.h"
 #include "sprite.h"
 #include "vm/page.h"
@@ -110,7 +111,8 @@ static int NewFont_DrawChar(int sp_no, int c)
 	if (!sp)
 		return 0;
 
-	char text[3] = { c & 0xff, c >> 8, 0 };
+	char text[8];
+	retrom_encode_vm_char(c, text, sizeof(text));
 	struct texture *t = sprite_get_texture(sp);
 	NewFont_metrics.x = NewFont_cursor.x;
 	NewFont_metrics.y = NewFont_cursor.y;
@@ -124,7 +126,8 @@ static int NewFont_DrawShadowChar(int sp_no, int c)
 	if (!sp)
 		return 0;
 
-	char text[3] = { c & 0xff, c >> 8, 0 };
+	char text[8];
+	retrom_encode_vm_char(c, text, sizeof(text));
 	struct texture *t = sprite_get_texture(sp);
 	NewFont_shadow_metrics.x = NewFont_cursor.x;
 	NewFont_shadow_metrics.y = NewFont_cursor.y;
@@ -132,11 +135,21 @@ static int NewFont_DrawShadowChar(int sp_no, int c)
 	return 1;
 }
 
+static uint32_t newfont_decode_codepoint(int c)
+{
+	uint32_t u = (uint32_t)c;
+	if ((u & RETROM_UNICODE_CHAR_TAG) != 0)
+		return u & RETROM_UNICODE_CHAR_MASK;
+	return u;
+}
+
 static int NewFont_MeasureChar(int c1, int c2)
 {
 	struct font_size *size = NewFont_metrics.font_size;
 	//return lround(size->font->size_char_kerning(size, c1, c2));
-	return ceilf(size->font->size_char_kerning(size, c1, c2));
+	return ceilf(size->font->size_char_kerning(size,
+			newfont_decode_codepoint(c1),
+			newfont_decode_codepoint(c2)));
 }
 
 // XXX: not used

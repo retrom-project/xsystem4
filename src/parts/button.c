@@ -14,6 +14,7 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "system4.h"
@@ -23,6 +24,7 @@
 #include "asset_manager.h"
 #include "parts.h"
 #include "parts_internal.h"
+#include "retrom_text_hook.h"
 #include "xsystem4.h"
 
 #define LABEL_MARGIN 3
@@ -132,7 +134,10 @@ void parts_button_style_measure_text(struct parts_button_style *s, int *width, i
 	int decoration = min(font_size, (int)ceilf(max(s->font.bold_width, s->font.edge_up)));
 	int line_h = font_size + (font_size & 1) + decoration * 2;
 	int w = 0, h = 0;
-	char *text = xstrdup(s->text->text);
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(s->text->text, &owned);
+	char *text = xstrdup(render_text);
+	free(owned);
 	for (char *line = text; line; ) {
 		char *end = strchr(line, '\n');
 		if (end)
@@ -151,7 +156,10 @@ void parts_button_style_measure_text(struct parts_button_style *s, int *width, i
 void parts_button_style_draw_text(Texture *t, struct parts_button_style *s, int x, int y,
 		int line_height, bool blend)
 {
-	char *text = xstrdup(s->text->text);
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(s->text->text, &owned);
+	char *text = xstrdup(render_text);
+	free(owned);
 	char *line = text;
 	for (;;) {
 		char *end = strchr(line, '\n');

@@ -14,12 +14,15 @@
  * along with this program; if not, see <http://gnu.org/licenses/>.
  */
 
+#include <stdlib.h>
+#include <string.h>
 #include <SDL.h>
 
 #include "system4/string.h"
 #include "system4/utfsjis.h"
 
 #include "hll.h"
+#include "retrom_text_hook.h"
 #ifdef __EMSCRIPTEN__
 #include "../retrom_host.h"
 #endif
@@ -28,8 +31,14 @@ HLL_QUIET_UNIMPLEMENTED( , void, vmDialog, Init, void *imainsystem);
 
 static int vmDialog_MsgBox(struct string *t_string, struct string *string, int type, possibly_unused int default_button)
 {
-	char *title = sjis2utf(t_string->text, 0);
-	char *message = sjis2utf(string->text, 0);
+	char *title_owned = NULL;
+	char *msg_owned = NULL;
+	const char *tr_title = retrom_text_hook_translate_render_cstr(t_string->text, &title_owned);
+	const char *tr_msg = retrom_text_hook_translate_render_cstr(string->text, &msg_owned);
+	char *title = retrom_decode_vm_string_to_utf8(tr_title, strlen(tr_title), NULL);
+	char *message = retrom_decode_vm_string_to_utf8(tr_msg, strlen(tr_msg), NULL);
+	free(title_owned);
+	free(msg_owned);
 #ifdef __EMSCRIPTEN__
 	retrom_show_dialog(type == 4 ? RETROM_DIALOG_ERROR : RETROM_DIALOG_INFO, title, message);
 #else

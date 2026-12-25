@@ -39,6 +39,7 @@
 
 #include "debugger.h"
 #include "input.h"
+#include "retrom_text_hook.h"
 #include "savedata.h"
 #include "vm.h"
 #include "vm/heap.h"
@@ -563,7 +564,10 @@ static void system_call(enum syscall_code code)
 	}
 	case SYS_MSGBOX: {
 		struct string *str = stack_peek_string(0);
-		char *utf = sjis2utf(str->text, str->size);
+		char *owned = NULL;
+		const char *display = retrom_text_hook_translate_render_cstr(str->text, &owned);
+		char *utf = retrom_decode_vm_string_to_utf8(display, strlen(display), NULL);
+		free(owned);
 #ifdef __EMSCRIPTEN__
 		retrom_show_dialog(RETROM_DIALOG_INFO, "xsystem4", utf);
 #else
@@ -576,7 +580,10 @@ static void system_call(enum syscall_code code)
 	case SYS_MSGBOX_OK_CANCEL: {
 		int result = 0;
 		struct string *str = stack_peek_string(0);
-		char *utf = sjis2utf(str->text, str->size);
+		char *owned = NULL;
+		const char *display = retrom_text_hook_translate_render_cstr(str->text, &owned);
+		char *utf = retrom_decode_vm_string_to_utf8(display, strlen(display), NULL);
+		free(owned);
 
 #ifdef __EMSCRIPTEN__
 		result = retrom_show_dialog(RETROM_DIALOG_OK_CANCEL, "xsystem4", utf);
@@ -663,7 +670,7 @@ static void system_call(enum syscall_code code)
 	case SYS_ERROR: {// system.Error(string szText)
 		int result = 0;
 		struct string *str = stack_peek_string(0);
-		char *utf = sjis2utf(str->text, str->size);
+		char *utf = retrom_decode_vm_string_to_utf8(str->text, str->size, NULL);
 		sys_warning("*GAME ERROR*: %s\n", utf);
 #ifdef __EMSCRIPTEN__
 		result = retrom_show_dialog(RETROM_DIALOG_STOP_CONTINUE, "Game Error", utf);
@@ -821,7 +828,8 @@ uint32_t get_strswitch_address(int no, struct string *str)
 {
 	struct ain_switch *s = &ain->switches[no];
 	for (int i = 0; i < s->nr_cases; i++) {
-		if (!strcmp(str->text, ain->strings[s->cases[i].value]->text)) {
+		struct string *case_str = retrom_text_hook_get_string_borrowed(ain, s->cases[i].value);
+		if (!strcmp(str->text, case_str->text)) {
 			return s->cases[i].address;
 		}
 	}
@@ -833,7 +841,9 @@ uint32_t get_strswitch_address(int no, struct string *str)
 
 static void echo_message(int i)
 {
-	NOTICE("MSG %d: %s", i, display_sjis0(ain->messages[i]->text));
+	struct string *msg = retrom_text_hook_get_message(ain, i);
+	NOTICE("MSG %d: %s", i, display_sjis0(msg->text));
+	free_string(msg);
 }
 
 static enum opcode execute_instruction(enum opcode opcode)
@@ -1080,13 +1090,14 @@ static enum opcode execute_instruction(enum opcode opcode)
 		break;
 	}
 	case _MSG: {
+		int msg_no = get_argument(0);
 		if (config.echo)
-			echo_message(get_argument(0));
+			echo_message(msg_no);
 		if (ain->msgf < 0)
 			break;
-		stack_push(get_argument(0));
+		stack_push(msg_no);
 		stack_push(ain->nr_messages);
-		stack_push_string(string_ref(ain->messages[get_argument(0)]));
+		stack_push_string(retrom_text_hook_get_message(ain, msg_no));
 		function_call(ain->msgf, instr_ptr + instruction_width(_MSG));
 		break;
 	}
@@ -1514,9 +1525,9 @@ static enum opcode execute_instruction(enum opcode opcode)
 	//
 	case S_PUSH: {
 		if (ain->version == 0)
-			stack_push_string(string_ref(ain->messages[get_argument(0)]));
+			stack_push_string(retrom_text_hook_get_message(ain, get_argument(0)));
 		else
-			stack_push_string(string_ref(ain->strings[get_argument(0)]));
+			stack_push_string(retrom_text_hook_get_string(ain, get_argument(0)));
 		break;
 	}
 	case S_POP: {
@@ -1603,18 +1614,18 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case S_LENGTH: {
 		int str = stack_pop_var()->i;
-		stack_push(sjis_count_char(heap_get_string(str)->text));
+		stack_push(retrom_str_count_char(heap_get_string(str)->text));
 		break;
 	}
 	case S_LENGTH2: {
 		int str = stack_pop().i;
-		stack_push(sjis_count_char(heap_get_string(str)->text));
+		stack_push(retrom_str_count_char(heap_get_string(str)->text));
 		heap_unref(str);
 		break;
 	}
 	case S_LENGTHBYTE: {
 		int str = stack_pop_var()->i;
-		stack_push(heap_get_string(str)->size);
+		stack_push(retrom_str_display_bytes(heap_get_string(str)));
 		break;
 	}
 	case S_EMPTY: {
@@ -1624,7 +1635,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 		break;
 	}
 	case S_FIND: {
-		int i = string_find(stack_peek_string(1), stack_peek_string(0));
+		int i = retrom_string_find(stack_peek_string(1), stack_peek_string(0));
 		heap_unref(stack_pop().i);
 		heap_unref(stack_pop().i);
 		stack_push(i);
@@ -1636,7 +1647,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 		// Since Sys43VM, a negative end position means copying through the end.
 		if (AIN_VERSION_GTE(ain, 6, 1) && len < -max(i, 0))
 			len = INT32_MAX;
-		struct string *s = string_copy(stack_peek_string(0), i, len);
+		struct string *s = retrom_string_copy(stack_peek_string(0), i, len);
 		heap_unref(stack_pop().i);
 		stack_push_string(s);
 		break;
@@ -1645,13 +1656,13 @@ static enum opcode execute_instruction(enum opcode opcode)
 	case S_PUSHBACK2: {
 		int c = stack_pop().i;
 		int str = stack_pop().i;
-		string_push_back(&heap[str].s, c);
+		retrom_string_push_back(&heap[str].s, c);
 		break;
 	}
 	//case S_POPBACK: // ???
 	case S_POPBACK2: {
 		int str = stack_pop().i;
-		string_pop_back(&heap[str].s);
+		retrom_string_pop_back(&heap[str].s);
 		break;
 	}
 	//case S_ERASE: // ???
@@ -1659,7 +1670,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 		stack_pop(); // ???
 		int i = stack_pop().i; // index
 		int str = stack_pop().i;
-		string_erase(&heap[str].s, i);
+		retrom_string_erase(&heap[str].s, i);
 		break;
 	}
 	case S_MOD: {
@@ -1700,7 +1711,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 	case C_REF: {
 		int i = stack_pop().i;
 		int str = stack_pop().i;
-		int32_t ch = string_get_char(heap_get_string(str), i);
+		int32_t ch = retrom_string_get_char(heap_get_string(str), i);
 		// 'é' for EN Rance Quest
 		if (game_rance8_mg && ch == -91)
 			stack_push(165);
@@ -1712,7 +1723,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 		int c = stack_pop().i;
 		int i = stack_pop().i;
 		int str = stack_pop().i;
-		string_set_char(&heap[str].s, i, c);
+		retrom_string_set_char(&heap[str].s, i, c);
 		stack_push(c);
 		break;
 	}
@@ -2078,7 +2089,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case SH_IF_SREF_NE_STR0: {
 		struct string *a = heap_get_string(stack_pop_var()->i);
-		struct string *b = ain->strings[get_argument(0)];
+		struct string *b = retrom_text_hook_get_string_borrowed(ain, get_argument(0));
 		if (strcmp(a->text, b->text))
 			instr_ptr = get_argument(1);
 		else
@@ -2111,7 +2122,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case SH_LOCALSREF_EQ_STR0: {
 		struct string *a = heap_get_string(local_get(get_argument(0)).i);
-		struct string *b = ain->strings[get_argument(1)];
+		struct string *b = retrom_text_hook_get_string_borrowed(ain, get_argument(1));
 		stack_push(!strcmp(a->text, b->text));
 		break;
 	}
@@ -2123,7 +2134,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case SH_LOCALSREF_NE_STR0: {
 		struct string *a = heap_get_string(local_get(get_argument(0)).i);
-		struct string *b = ain->strings[get_argument(1)];
+		struct string *b = retrom_text_hook_get_string_borrowed(ain, get_argument(1));
 		stack_push(!!strcmp(a->text, b->text));
 		break;
 	}
@@ -2181,7 +2192,7 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case SH_S_ASSIGN_STR0: {
 		int lval = stack_pop().i;
-		heap_string_assign(lval, ain->strings[get_argument(0)]);
+		heap_string_assign(lval, retrom_text_hook_get_string_borrowed(ain, get_argument(0)));
 		break;
 	}
 	case SH_SASSIGN_LOCALSREF: {
@@ -2234,13 +2245,13 @@ static enum opcode execute_instruction(enum opcode opcode)
 	}
 	case SH_STRUCTSREF_NE_STR0: {
 		struct string *a = heap_get_string(member_get(get_argument(0)).i);
-		struct string *b = ain->strings[get_argument(1)];
+		struct string *b = retrom_text_hook_get_string_borrowed(ain, get_argument(1));
 		stack_push(!!strcmp(a->text, b->text));
 		break;
 	}
 	case SH_GLOBALSREF_NE_STR0: {
 		struct string *a = heap_get_string(global_get(get_argument(0)).i);
-		struct string *b = ain->strings[get_argument(1)];
+		struct string *b = retrom_text_hook_get_string_borrowed(ain, get_argument(1));
 		stack_push(!!strcmp(a->text, b->text));
 		break;
 	}

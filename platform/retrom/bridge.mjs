@@ -5,6 +5,7 @@ import {openAudio} from "./audio.mjs";
 import {createDialogController} from "./dialogs.mjs";
 import {createInputString} from "./input.mjs";
 import {SaveStore} from "./save-store.mjs";
+import {buildRuntimeArgs, findBundledFontPath, normalizeTextHook} from "./text-hook.mjs";
 
 export const abi = "xsystem4-host-v1";
 
@@ -72,6 +73,7 @@ export async function create(options) {
     wasmURL,
     emscriptenJsURL,
     fontURL,
+    textHook = null,
     onExit,
     onFailure,
   } = options;
@@ -82,6 +84,7 @@ export async function create(options) {
   if (!wasmURL || !emscriptenJsURL || !fontURL) {
     throw new Error("XSYSTEM4_CORE_ASSETS_MISSING");
   }
+  const textHookBytes = normalizeTextHook(textHook);
 
   const doc = canvas.ownerDocument || document;
   canvas.id = "canvas";
@@ -95,6 +98,7 @@ export async function create(options) {
   }
   const fontBytes = new Uint8Array(await fontResp.arrayBuffer());
   const encodingArg = await detectInitialEncoding(files, readFile, textEncoding);
+  const bundledFontPath = findBundledFontPath(files);
 
   let mod = null;
   let ipcPtr = 0;
@@ -269,14 +273,7 @@ export async function create(options) {
     }
 
     const moduleConfig = {
-      arguments: [
-        "--save-format=rsm",
-        "--save-folder=/save",
-        "--font-gothic", "/fonts/font.ttf",
-        "--font-mincho", "/fonts/font.ttf",
-        "--encoding", encodingArg,
-        "/game",
-      ],
+      arguments: buildRuntimeArgs({encodingArg, bundledFontPath}),
       canvas,
       shell,
       mainScriptUrlOrBlob: emscriptenJsURL,
@@ -311,6 +308,21 @@ export async function create(options) {
         mod.HEAPU8.set(fontBytes, fontPtr);
         mod._retrom_set_font_bytes(fontPtr, fontBytes.byteLength);
         mod._free(fontPtr);
+
+        if (textHookBytes && textHookBytes.byteLength > 0) {
+          if (typeof mod._retrom_set_text_hook_bytes !== "function") {
+            reportFailure(new Error("XSYSTEM4_TEXT_HOOK_UNSUPPORTED"));
+            return;
+          }
+          const hookPtr = mod._malloc(textHookBytes.byteLength);
+          mod.HEAPU8.set(textHookBytes, hookPtr);
+          const ok = mod._retrom_set_text_hook_bytes(hookPtr, textHookBytes.byteLength);
+          mod._free(hookPtr);
+          if (!ok) {
+            reportFailure(new Error("XSYSTEM4_TEXT_HOOK_INVALID"));
+            return;
+          }
+        }
 
         for (const entry of store.entries()) {
           const pathPtr = mod.stringToNewUTF8(entry.path);

@@ -24,6 +24,7 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "sprite.h"
 #include "xsystem4.h"
 #include "CharSpriteManager.h"
@@ -150,23 +151,11 @@ void CharSpriteManager_Clear(void)
 	}
 }
 
-static int extract_sjis_char(char *src, char *dst)
-{
-	if (SJIS_2BYTE(*src)) {
-		dst[0] = src[0];
-		dst[1] = src[1];
-		dst[2] = '\0';
-		return 2;
-	}
-	dst[0] = src[0];
-	dst[1] = '\0';
-	return 1;
-}
-
 static void charsprite_render(struct charsprite *cs)
 {
-	char ch[3];
-	extract_sjis_char(cs->ch->text, ch);
+	char ch[8];
+	bool in_utf8 = false;
+	retrom_extract_char(cs->ch->text, &in_utf8, ch, sizeof(ch));
 
 	// XXX: this is handled here and not in gfx_render_text because of the
 	//      width calculation below
