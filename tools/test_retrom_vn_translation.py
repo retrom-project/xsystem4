@@ -353,16 +353,17 @@ class RetromVnTranslationNativeTest(unittest.TestCase):
                 )
             )
 
-            # Optional real NotoSansSC[wght].ttf variable font verification if cached locally
+            # Real NotoSansSC[wght].ttf variable font verification
             real_noto_path = ""
             expected_var_sha = "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
             import hashlib
+            candidates = [ROOT / "dist/retrom-inputs/font/NotoSansSC.ttf"]
             for parent in ROOT.parents:
-                for cand in sorted(parent.glob("project/retrom-core/*/dist/retrom-inputs/font/NotoSansSC.ttf")):
-                    if cand.is_file() and hashlib.sha256(cand.read_bytes()).hexdigest() == expected_var_sha:
-                        real_noto_path = str(cand)
-                        break
-                if real_noto_path:
+                candidates.extend(sorted(parent.glob("project/retrom-core/*/dist/retrom-inputs/font/NotoSansSC.ttf")))
+                candidates.extend(sorted(parent.glob("project/retrom/.pfb/workspace/providers/installed/*/assets/xsystem4/font.ttf")))
+            for cand in candidates:
+                if cand.is_file() and hashlib.sha256(cand.read_bytes()).hexdigest() == expected_var_sha:
+                    real_noto_path = str(cand)
                     break
 
             harness = r"""
@@ -373,6 +374,9 @@ class RetromVnTranslationNativeTest(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_MULTIPLE_MASTERS_H
 
 #include "system4.h"
 #include "system4/ain.h"
@@ -398,6 +402,28 @@ static int g_rendered_glyph_count = 0;
 static int g_nonempty_rmap_textures = 0;
 static unsigned g_next_tex_handle = 1;
 
+#define MAX_RECORDED_TEX 16384
+struct recorded_tex_meta {
+	int w;
+	int h;
+	bool has_ink;
+	int min_x;
+	int max_x;
+};
+static struct recorded_tex_meta g_tex_meta[MAX_RECORDED_TEX];
+
+#define MAX_DRAW_EVENTS 256
+struct recorded_draw_event {
+	int draw_x;
+	unsigned handle;
+	int tex_w;
+	bool has_ink;
+	int ink_min_x;
+	int ink_max_x;
+};
+static struct recorded_draw_event g_draw_events[MAX_DRAW_EVENTS];
+static int g_draw_event_count = 0;
+
 const char *display_sjis0(const char *s) { return s ? s : ""; }
 
 void gfx_init_texture_rmap(Texture *dst, int w, int h, uint8_t *bitmap)
@@ -405,14 +431,25 @@ void gfx_init_texture_rmap(Texture *dst, int w, int h, uint8_t *bitmap)
 	dst->handle = g_next_tex_handle++;
 	dst->w = w;
 	dst->h = h;
-	int nonzero = 0;
-	for (int i = 0; i < w * h; i++) {
-		if (bitmap[i] != 0) {
-			nonzero = 1;
-			break;
+	int min_x = w;
+	int max_x = -1;
+	for (int row = 0; row < h; row++) {
+		for (int col = 0; col < w; col++) {
+			if (bitmap[row * w + col] != 0) {
+				if (col < min_x) min_x = col;
+				if (col > max_x) max_x = col;
+			}
 		}
 	}
-	if (nonzero)
+	bool has_ink = (max_x >= min_x);
+	if (dst->handle < MAX_RECORDED_TEX) {
+		g_tex_meta[dst->handle].w = w;
+		g_tex_meta[dst->handle].h = h;
+		g_tex_meta[dst->handle].has_ink = has_ink;
+		g_tex_meta[dst->handle].min_x = has_ink ? min_x : 0;
+		g_tex_meta[dst->handle].max_x = has_ink ? max_x : -1;
+	}
+	if (has_ink)
 		g_nonempty_rmap_textures++;
 }
 
@@ -431,9 +468,20 @@ void gfx_fill(Texture *dst, int x, int y, int w, int h, int r, int g, int b)
 }
 void gfx_draw_glyph(Texture *dst, float x, int y, Texture *t, SDL_Color c, float scale_x, float edge, bool blend)
 {
-	(void)dst; (void)x; (void)y; (void)c; (void)scale_x; (void)edge; (void)blend;
+	(void)dst; (void)y; (void)c; (void)scale_x; (void)edge; (void)blend;
 	assert(t && t->handle != 0);
 	g_rendered_glyph_count++;
+	if (g_draw_event_count < MAX_DRAW_EVENTS && t->handle < MAX_RECORDED_TEX) {
+		struct recorded_tex_meta *m = &g_tex_meta[t->handle];
+		int dx = (int)lroundf(x);
+		struct recorded_draw_event *ev = &g_draw_events[g_draw_event_count++];
+		ev->draw_x = dx;
+		ev->handle = t->handle;
+		ev->tex_w = t->w;
+		ev->has_ink = m->has_ink;
+		ev->ink_min_x = dx + m->min_x;
+		ev->ink_max_x = dx + m->max_x;
+	}
 }
 void gfx_draw_glyph_to_pmap(Texture *dst, float x, int y, Texture *t, Rectangle r, SDL_Color c, float scale_x)
 {
@@ -812,6 +860,231 @@ static void test_freetype_sc_probe_fallback_and_wght_pinning(
 	}
 }
 
+static void verify_string_zero_overlap(struct font *f, const char *utf8_str, float sz, unsigned weight_val)
+{
+	size_t framed_len = 0;
+	char *framed = retrom_frame_utf8_for_vm(utf8_str, strlen(utf8_str), &framed_len);
+	assert(framed != NULL);
+	struct string *s = make_string(framed, framed_len);
+	int logical_chars = retrom_str_count_char(s->text);
+	int display_bytes = retrom_str_display_bytes(s);
+
+	struct text_style ts = {
+		.face = FONT_GOTHIC,
+		.size = sz,
+		.weight = weight_val,
+		.scale_x = 1.0f,
+		.space_scale_x = 1.0f,
+		.color = {255, 255, 255, 255},
+		.font_size = f->get_size(f, sz),
+	};
+	float expected_w = (float)display_bytes * (sz / 2.0f);
+	float measured_w = gfx_size_text(&ts, s->text);
+	assert(fabsf(measured_w - expected_w) < 0.01f);
+
+	Texture dst = { .handle = 999, .w = 2048, .h = 256 };
+
+	/* Path A: Whole-string draw */
+	g_draw_event_count = 0;
+	int whole_w = gfx_render_text(&dst, 0.0f, 0, s->text, &ts, false);
+	assert(whole_w == lroundf(expected_w));
+	assert(g_draw_event_count == logical_chars);
+
+	struct recorded_draw_event whole_events[MAX_DRAW_EVENTS];
+	memcpy(whole_events, g_draw_events, (size_t)g_draw_event_count * sizeof(whole_events[0]));
+	int whole_count = g_draw_event_count;
+
+	int prev_max_x = -100000;
+	for (int i = 0; i < whole_count; i++) {
+		if (!whole_events[i].has_ink)
+			continue;
+		if (prev_max_x > -100000) {
+			if (prev_max_x >= whole_events[i].ink_min_x) {
+				fprintf(stderr,
+					"OVERLAP (whole) str='%s' sz=%.0f weight=%u idx=%d prev_max=%d cur_min=%d\n",
+					utf8_str, sz, weight_val, i, prev_max_x, whole_events[i].ink_min_x);
+				assert(prev_max_x < whole_events[i].ink_min_x);
+			}
+		}
+		prev_max_x = whole_events[i].ink_max_x;
+	}
+
+	/* Path B: Char-by-char draw (Rance 7 sp_text_draw_bar_clip_shadow C_REF + C_ASSIGN + SP_TextDraw) */
+	g_draw_event_count = 0;
+	int pos_x = 0;
+	for (int i = 0; i < logical_chars; i++) {
+		int c = retrom_string_get_char(s, i);
+		assert(c != 0);
+		struct string *one = make_string(" ", 1);
+		retrom_string_set_char(&one, 0, (unsigned int)c);
+		pos_x += gfx_render_text(&dst, (float)pos_x, 0, one->text, &ts, false);
+		free_string(one);
+	}
+	assert(pos_x == lroundf(expected_w));
+	assert(g_draw_event_count == whole_count);
+
+	prev_max_x = -100000;
+	for (int i = 0; i < g_draw_event_count; i++) {
+		assert(g_draw_events[i].has_ink == whole_events[i].has_ink);
+		assert(g_draw_events[i].ink_min_x == whole_events[i].ink_min_x);
+		assert(g_draw_events[i].ink_max_x == whole_events[i].ink_max_x);
+		if (!g_draw_events[i].has_ink)
+			continue;
+		if (prev_max_x > -100000) {
+			assert(prev_max_x < g_draw_events[i].ink_min_x);
+		}
+		prev_max_x = g_draw_events[i].ink_max_x;
+	}
+
+	free_string(s);
+	free(framed);
+}
+
+static void test_mixed_cjk_ascii_zero_overlap(const char *real_noto_path)
+{
+	assert(real_noto_path && *real_noto_path);
+	assert(ft_font_file_covers_simplified_chinese(real_noto_path));
+	struct font *f_real = ft_font_load_with_fallback(real_noto_path, NULL, true);
+	assert(f_real != NULL);
+	double real_wght = 0.0;
+	assert(ft_font_get_weight_coord(f_real, &real_wght));
+	assert(fabs(real_wght - 400.0) < 0.01);
+
+	const char *cases[] = {
+		"【Retrom实测】清晨5点·鲷鱼烧·邋遢·骤",
+		"彩色显示器（Retrom）",
+		"W实m测M点 WWmmMM R5e0o",
+	};
+	const float sizes[] = { 16.0f, 20.0f, 24.0f, 28.0f };
+	const unsigned weights[] = { FW_NORMAL, FW_BOLD, FW_HEAVY };
+
+	for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+		for (size_t w = 0; w < sizeof(weights) / sizeof(weights[0]); w++) {
+			for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+				verify_string_zero_overlap(f_real, cases[c], sizes[s], weights[w]);
+			}
+		}
+	}
+
+	/* Verify ALL printable ASCII (0x21..0x7E) fit strictly inside half-width cell size/2 */
+	for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+		int px = (int)sizes[s];
+		int cell_w = px / 2;
+		struct font_size *fs = f_real->get_size(f_real, sizes[s]);
+		for (size_t w = 0; w < sizeof(weights) / sizeof(weights[0]); w++) {
+			enum font_weight fw = gfx_int_to_font_weight((int)weights[w]);
+			for (uint32_t cp = 0x21u; cp <= 0x7Eu; cp++) {
+				struct glyph g = {0};
+				assert(f_real->get_glyph(fs, &g, cp, fw));
+				assert(fabsf(g.advance - (sizes[s] / 2.0f)) < 0.01f);
+				assert(g.rect.w == cell_w);
+				unsigned h = g.t[fw].handle;
+				assert(h > 0 && h < MAX_RECORDED_TEX);
+				assert(g_tex_meta[h].has_ink);
+				int rel_min = g_tex_meta[h].min_x - g.rect.x;
+				int rel_max = g_tex_meta[h].max_x - g.rect.x;
+				assert(rel_min >= 0);
+				assert(rel_max < cell_w);
+			}
+		}
+	}
+
+	/* Verify gfx_size_char_extent fits inside size/2 for wide ASCII ('W', 'm', 'M', 'R', '5') */
+	struct text_style ts24 = {
+		.face = FONT_GOTHIC,
+		.size = 24.0f,
+		.weight = FW_BOLD,
+		.scale_x = 1.0f,
+		.space_scale_x = 1.0f,
+		.font_size = f_real->get_size(f_real, 24.0f),
+	};
+	const char *wide_ascii[] = { "W", "m", "M", "R", "5" };
+	for (size_t i = 0; i < sizeof(wide_ascii) / sizeof(wide_ascii[0]); i++) {
+		float ext = gfx_size_char_extent(&ts24, wide_ascii[i]);
+		assert(fabsf(ext - 12.0f) < 0.01f);
+	}
+
+	/* Verify CJK glyphs are NOT horizontally distorted at FW_NORMAL */
+	FT_Library ref_lib = NULL;
+	FT_Face ref_face = NULL;
+	assert(FT_Init_FreeType(&ref_lib) == 0);
+	assert(FT_New_Face(ref_lib, real_noto_path, 0, &ref_face) == 0);
+	if (FT_HAS_MULTIPLE_MASTERS(ref_face)) {
+		FT_MM_Var *mm = NULL;
+		assert(FT_Get_MM_Var(ref_face, &mm) == 0);
+		FT_Fixed *coords = xcalloc(mm->num_axis, sizeof(FT_Fixed));
+		const FT_Tag wght_tag = FT_MAKE_TAG('w', 'g', 'h', 't');
+		for (FT_UInt i = 0; i < mm->num_axis; i++) {
+			coords[i] = mm->axis[i].def;
+			if (mm->axis[i].tag == wght_tag)
+				coords[i] = (FT_Fixed)llround(400.0 * 65536.0);
+		}
+		assert(FT_Set_Var_Design_Coordinates(ref_face, mm->num_axis, coords) == 0);
+		free(coords);
+		FT_Done_MM_Var(ref_lib, mm);
+	}
+	assert(FT_Set_Pixel_Sizes(ref_face, 0, 24) == 0);
+	const uint32_t cjk_check[] = { 0x5B9E, 0x6D4B, 0x6E05, 0x6668, 0x70B9, 0x9CB7, 0x908B, 0x9062, 0x9AA4, 0x5F69, 0x8272 };
+	struct font_size *fs24 = f_real->get_size(f_real, 24.0f);
+	for (size_t i = 0; i < sizeof(cjk_check) / sizeof(cjk_check[0]); i++) {
+		assert(FT_Load_Char(ref_face, cjk_check[i], FT_LOAD_RENDER) == 0);
+		int rw = (int)ref_face->glyph->bitmap.width;
+		int rh = (int)ref_face->glyph->bitmap.rows;
+		int rmin = rw, rmax = -1;
+		for (int row = 0; row < rh; row++) {
+			for (int col = 0; col < rw; col++) {
+				if (ref_face->glyph->bitmap.buffer[row * rw + col] != 0) {
+					if (col < rmin) rmin = col;
+					if (col > rmax) rmax = col;
+				}
+			}
+		}
+		int expected_ink_w = rmax - rmin + 1;
+		struct glyph g = {0};
+		assert(f_real->get_glyph(fs24, &g, cjk_check[i], FONT_WEIGHT_NORMAL));
+		unsigned h = g.t[FONT_WEIGHT_NORMAL].handle;
+		int actual_ink_w = g_tex_meta[h].max_x - g_tex_meta[h].min_x + 1;
+		assert(actual_ink_w == expected_ink_w);
+	}
+	FT_Done_Face(ref_face);
+	FT_Done_FreeType(ref_lib);
+
+	/* Verify resting variable font weight coordinate remains pinned at wght=400.0 */
+	real_wght = 0.0;
+	assert(ft_font_get_weight_coord(f_real, &real_wght));
+	assert(fabs(real_wght - 400.0) < 0.01);
+
+	/* Verify proportional_text=true still preserves natural proportional advance */
+	config.proportional_text = true;
+	struct font_size *fs_prop = f_real->get_size(f_real, 30.0f);
+	struct glyph g_prop_m = {0};
+	assert(f_real->get_glyph(fs_prop, &g_prop_m, 'm', FONT_WEIGHT_NORMAL));
+	assert(g_prop_m.advance > 20.0f);
+	config.proportional_text = false;
+
+	printf("MIXED_CJK_ASCII_OVERLAP_TEST_PASSED\n");
+}
+
+static void test_static_font_half_width_embolden_fit(const char *static_ttf_path)
+{
+	/* Synthetic static font has 0.7*em wide ASCII glyphs and no fvar wght axis,
+	 * exercising the FT_Bitmap_Embolden + horizontal fit path for non-variable fonts. */
+	struct font *f_static = ft_font_load(static_ttf_path);
+	assert(f_static != NULL);
+	const unsigned weights[] = { FW_NORMAL, FW_BOLD, FW_HEAVY };
+	struct font_size *fs24 = f_static->get_size(f_static, 24.0f);
+	for (size_t w = 0; w < sizeof(weights) / sizeof(weights[0]); w++) {
+		enum font_weight fw = gfx_int_to_font_weight((int)weights[w]);
+		struct glyph g = {0};
+		assert(f_static->get_glyph(fs24, &g, 'm', fw));
+		assert(g.rect.w == 12);
+		unsigned h = g.t[fw].handle;
+		assert(g_tex_meta[h].has_ink);
+		assert(g_tex_meta[h].min_x - g.rect.x >= 0);
+		assert(g_tex_meta[h].max_x - g.rect.x < 12);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 8);
@@ -820,6 +1093,10 @@ int main(int argc, char **argv)
 	test_ain_interception_and_safety_guards();
 	test_freetype_sc_probe_fallback_and_wght_pinning(
 		argv[1], argv[2], argv[3], argv[4], argv[5], argv[7]);
+	test_static_font_half_width_embolden_fit(argv[1]);
+	if (argv[7] && argv[7][0]) {
+		test_mixed_cjk_ascii_zero_overlap(argv[7]);
+	}
 	printf("ALL_XSYSTEM4_VN_TRANSLATION_TESTS_PASSED\n");
 	return 0;
 }
@@ -902,6 +1179,8 @@ int main(int argc, char **argv)
                 text=True,
             )
             self.assertEqual(run.returncode, 0, f"Test binary failed:\n{run.stderr}\n{run.stdout}")
+            if real_noto_path:
+                self.assertIn("MIXED_CJK_ASCII_OVERLAP_TEST_PASSED", run.stdout)
             self.assertIn("ALL_XSYSTEM4_VN_TRANSLATION_TESTS_PASSED", run.stdout)
 
 
