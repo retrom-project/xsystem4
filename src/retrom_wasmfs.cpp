@@ -43,6 +43,7 @@
 #include "wasmfs.h"
 
 #include "retrom_host.h"
+#include "retrom_text_hook.h"
 #include "retrom_wasmfs.h"
 
 namespace {
@@ -76,6 +77,7 @@ struct SeedSaveSpec {
 std::vector<ContentFileSpec> g_content_files;
 std::vector<SeedSaveSpec> g_seed_saves;
 std::vector<uint8_t> g_font_bytes;
+std::vector<uint8_t> g_text_hook_bytes;
 std::atomic<bool> g_seeding_saves{false};
 
 std::string ascii_lower(const std::string& input) {
@@ -771,6 +773,25 @@ void retrom_set_font_bytes(const uint8_t* data, uint32_t len) {
   }
 }
 
+EMSCRIPTEN_KEEPALIVE
+int retrom_set_text_hook_bytes(const uint8_t* data, uint32_t len) {
+  g_text_hook_bytes.clear();
+  if (!data || len == 0) {
+    retrom_text_hook_clear();
+    return 1;
+  }
+  if (!retrom_text_hook_load(data, len)) {
+    return 0;
+  }
+  g_text_hook_bytes.assign(data, data + len);
+  return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int retrom_text_hook_abi(void) {
+  return 1;
+}
+
 void retrom_wasmfs_init(void) {
   auto content_backend = wasmfs::wasmFS.addBackend(std::make_unique<RetromContentBackend>());
   wasmfs_create_directory("/game", 0555, reinterpret_cast<::backend_t>(content_backend));
@@ -789,6 +810,20 @@ void retrom_wasmfs_init(void) {
       std::fclose(fp);
     }
     std::vector<uint8_t>().swap(g_font_bytes);
+  }
+
+  if (!g_text_hook_bytes.empty()) {
+    auto retrom_backend = wasmfs_create_memory_backend();
+    wasmfs_create_directory("/retrom", 0777, retrom_backend);
+    FILE* fp = std::fopen("/retrom/text_hook.bin", "wb");
+    if (fp) {
+      std::fwrite(g_text_hook_bytes.data(), 1, g_text_hook_bytes.size(), fp);
+      std::fclose(fp);
+    }
+    if (!retrom_text_hook_is_active()) {
+      retrom_text_hook_load(g_text_hook_bytes.data(), g_text_hook_bytes.size());
+    }
+    std::vector<uint8_t>().swap(g_text_hook_bytes);
   }
 }
 

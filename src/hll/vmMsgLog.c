@@ -21,6 +21,7 @@
 
 #include "hll.h"
 #include "id_pool.h"
+#include "retrom_text_hook.h"
 #include "vm.h"
 #include "vm/page.h"
 
@@ -93,7 +94,7 @@ static struct string *vmMsgLog_MsgNumToString(int msg_num)
 {
 	if (msg_num < 0 || msg_num >= ain->nr_messages)
 		return string_ref(&EMPTY_STRING);
-	return string_ref(ain->messages[msg_num]);
+	return retrom_text_hook_get_message(ain, msg_num);
 }
 
 HLL_LIBRARY(vmMsgLog,

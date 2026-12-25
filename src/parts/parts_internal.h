@@ -86,7 +86,7 @@ struct sound_motion {
 
 struct parts_text_char {
 	Texture t;
-	char ch[4];
+	char ch[8];
 	int advance;
 	Point off;
 };

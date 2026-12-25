@@ -15,6 +15,7 @@
  */
 
 #include <assert.h>
+#include <stdlib.h>
 
 #include "system4/cg.h"
 #include "system4/string.h"
@@ -23,6 +24,7 @@
 #include "asset_manager.h"
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "vm/page.h"
 #include "input.h"
 #include "sact.h"
@@ -250,7 +252,10 @@ static bool ChipmunkSpriteEngine_SP_GetFontWidth(struct string *text, int *width
 		return true;
 	}
 
-	*width = ceilf(gfx_size_text(&text_sprite_ts, text->text));
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(text->text, &owned);
+	*width = ceilf(gfx_size_text(&text_sprite_ts, render_text));
+	free(owned);
 	return true;
 }
 

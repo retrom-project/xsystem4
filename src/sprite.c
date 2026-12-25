@@ -31,6 +31,7 @@
 #include "gfx/font.h"
 #include "json.h"
 #include "plugin.h"
+#include "retrom_text_hook.h"
 #include "sprite.h"
 #include "vm.h"
 #include "vm/page.h"
@@ -404,8 +405,11 @@ void sprite_text_draw(struct sact_sprite *sp, struct string *text, struct text_s
 		gfx_init_texture_rgba(&sp->text.texture, sp->rect.w, sp->rect.h, COLOR(0, 0, 0, 0));
 	}
 
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(text->text, &owned);
 	ts->font_spacing = sp->text.char_space;
-	sp->text.pos.x += gfx_render_text(&sp->text.texture, sp->text.pos.x, sp->text.pos.y, text->text, ts, false);
+	sp->text.pos.x += gfx_render_text(&sp->text.texture, sp->text.pos.x, sp->text.pos.y, (char *)render_text, ts, false);
+	free(owned);
 	if (sp->text.current_line_height < ts->size)
 		sp->text.current_line_height = ts->size;
 	sprite_dirty(sp);

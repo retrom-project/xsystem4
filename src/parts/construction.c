@@ -15,6 +15,7 @@
  */
 
 #include <assert.h>
+#include <stdlib.h>
 #include "system4.h"
 #include "system4/cg.h"
 #include "system4/string.h"
@@ -23,6 +24,7 @@
 #include "asset_manager.h"
 #include "parts.h"
 #include "parts_internal.h"
+#include "retrom_text_hook.h"
 
 static struct parts_construction_process *get_cproc(int parts_no, int state)
 {
@@ -539,7 +541,10 @@ static bool build_draw_text(struct parts_construction_process *cproc, struct par
 {
 	if (!cproc->common.texture.handle)
 		return false;
-	gfx_render_text(&cproc->common.texture, op->x, op->y, op->text->text, &op->style, true);
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(op->text->text, &owned);
+	gfx_render_text(&cproc->common.texture, op->x, op->y, (char *)render_text, &op->style, true);
+	free(owned);
 	return true;
 }
 
@@ -547,11 +552,14 @@ static bool build_copy_text(struct parts_construction_process *cproc, struct par
 {
 	if (!cproc->common.texture.handle)
 		return false;
-	int w = ceilf(gfx_size_text (&op->style, op->text->text));
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(op->text->text, &owned);
+	int w = ceilf(gfx_size_text (&op->style, render_text));
 	int h = ceilf(op->style.size + op->style.edge_up + op->style.edge_down);
 	gfx_fill_with_alpha(&cproc->common.texture, op->x, op->y, w, h,
 			op->style.edge_color.r, op->style.edge_color.g, op->style.edge_color.b, 0);
-	gfx_render_text(&cproc->common.texture, op->x, op->y, op->text->text, &op->style, false);
+	gfx_render_text(&cproc->common.texture, op->x, op->y, (char *)render_text, &op->style, false);
+	free(owned);
 	return true;
 }
 

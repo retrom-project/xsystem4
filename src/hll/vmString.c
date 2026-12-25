@@ -22,15 +22,16 @@
 #include "system4/utfsjis.h"
 
 #include "hll.h"
+#include "retrom_text_hook.h"
 
 static int vmString_GetLength(struct string *string)
 {
-	return sjis_count_char(string->text);
+	return retrom_str_count_char(string->text);
 }
 
 static int vmString_GetLengthA(struct string *string)
 {
-	return strlen(string->text);
+	return retrom_str_display_bytes(string);
 }
 
 static struct string *format_int(int v, int figures, bool zero_pad, bool zenkaku)
@@ -71,7 +72,7 @@ static int vmString_StringToInt(struct string *string)
 
 static struct string *vmString_GetString(struct string *string, int index, int length)
 {
-	return string_copy(string, index, length);
+	return retrom_string_copy(string, index, length);
 }
 
 //struct string *vmString_CutTag(struct string *pIString);

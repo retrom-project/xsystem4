@@ -15,6 +15,7 @@
  */
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "system4.h"
@@ -23,19 +24,7 @@
 
 #include "xsystem4.h"
 #include "parts_internal.h"
-
-static int extract_sjis_char(const char *src, char *dst)
-{
-	if (SJIS_2BYTE(*src)) {
-		dst[0] = src[0];
-		dst[1] = src[1];
-		dst[2] = '\0';
-		return 2;
-	}
-	dst[0] = src[0];
-	dst[1] = '\0';
-	return 1;
-}
+#include "retrom_text_hook.h"
 
 struct string *parts_text_line_get(struct parts_text_line *line)
 {
@@ -67,14 +56,26 @@ static Point text_style_offset(struct text_style *ts)
 	return (Point){x,y};
 }
 
-static const char *parts_text_append_char(struct parts_text *t, const char *str)
+static const char *parts_text_append_char(struct parts_text *t, const char *str, bool *in_utf8)
 {
-	if (*str == '\n') {
+	if (!*in_utf8 && *str == '\n') {
 		t->lines = xrealloc_array(t->lines, t->nr_lines, t->nr_lines + 1,
 				sizeof(struct parts_text_line));
 		t->lines[t->nr_lines].height = text_style_height(&t->ts);
 		t->nr_lines++;
 		return str + 1;
+	}
+
+	char extracted[8];
+	const char *next = retrom_extract_char(str, in_utf8, extracted, sizeof(extracted));
+	if (extracted[0] == '\0')
+		return next;
+	if (extracted[0] == '\n' && extracted[1] == '\0') {
+		t->lines = xrealloc_array(t->lines, t->nr_lines, t->nr_lines + 1,
+				sizeof(struct parts_text_line));
+		t->lines[t->nr_lines].height = text_style_height(&t->ts);
+		t->nr_lines++;
+		return next;
 	}
 
 	struct parts_text_line *line = &t->lines[t->nr_lines - 1];
@@ -83,14 +84,14 @@ static const char *parts_text_append_char(struct parts_text *t, const char *str)
 	struct parts_text_char *ch = &line->chars[line->nr_chars++];
 
 	ch->off = text_style_offset(&t->ts);
-	int len = extract_sjis_char(str, ch->ch);
+	memcpy(ch->ch, extracted, sizeof(ch->ch));
 	int width = gfx_size_char(&t->ts, ch->ch);
 	int height = text_style_height(&t->ts);
 	gfx_init_texture_rgba(&ch->t, width, height, (SDL_Color){0,0,0,0});
 	ch->advance = ceilf(gfx_render_textf(&ch->t, 0, 0, ch->ch, &t->ts, false));
 	line->width += ch->advance;
 	line->height = max(line->height, height);
-	return str + len;
+	return next;
 }
 
 void parts_text_append(struct parts *parts, struct parts_text *t, struct string *text)
@@ -100,10 +101,16 @@ void parts_text_append(struct parts *parts, struct parts_text *t, struct string 
 		t->nr_lines = 1;
 	}
 
-	const char *msgp = text->text;
+	char *owned = NULL;
+	const char *msgp = retrom_text_hook_translate_render_cstr(text->text, &owned);
+	bool in_utf8 = false;
 	while (*msgp) {
-		msgp = parts_text_append_char(t, msgp);
+		const char *next = parts_text_append_char(t, msgp, &in_utf8);
+		if (next == msgp)
+			break;
+		msgp = next;
 	}
+	free(owned);
 
 	// calculate dimensions of the text
 	float f_width = 0;

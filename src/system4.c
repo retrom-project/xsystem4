@@ -44,6 +44,7 @@
 #include "debugger.h"
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "vm.h"
 
 #include "version.h"
@@ -77,6 +78,8 @@ struct config config = {
 	.ex_path = NULL,
 	.fnl_path = NULL,
 	.font_paths = { NULL, NULL },
+	.cjk_font_path = NULL,
+	.text_hook_path = NULL,
 };
 
 // SaveFolder from System40.ini. It is converted to a path in config.save_dir
@@ -293,6 +296,12 @@ static void read_user_config_file(const char *path, const char *basedir)
 		} else if (!strcmp(ini[i].name->text, "font-fnl")) {
 			free(config.fnl_path);
 			config.fnl_path = user_config_path(&ini[i], basedir);
+		} else if (!strcmp(ini[i].name->text, "cjk-font")) {
+			free(config.cjk_font_path);
+			config.cjk_font_path = user_config_path(&ini[i], basedir);
+		} else if (!strcmp(ini[i].name->text, "text-hook")) {
+			free(config.text_hook_path);
+			config.text_hook_path = user_config_path(&ini[i], basedir);
 		} else if (!strcmp(ini[i].name->text, "font-x-scale")) {
 			float f = strtof(ini_string(&ini[i])->text, NULL);
 			if (fabsf(f) < 0.01) {
@@ -491,6 +500,8 @@ static void usage(void)
 	puts("        --font-mincho    Specify the path to the mincho font to use (path[:index] for .ttc)");
 	puts("        --font-gothic    Specify the path to the gothic font to use (path[:index] for .ttc)");
 	puts("        --font-fnl       Specify the path to a .fnl font library to use");
+	puts("        --cjk-font       Specify the path to the host CJK fallback font (path[:index])");
+	puts("        --text-hook      Specify the path to an RTXTTHK1 translation table");
 	puts("        --font-x-scale   Specify the x scale for text rendering (1.0 = default scale)");
 	puts("        --font-proportional  Use the font's own glyph widths instead of fixed-width spacing");
 	puts("    -j, --joypad         Enable joypad");
@@ -524,6 +535,8 @@ enum {
 	LOPT_FONT_MINCHO,
 	LOPT_FONT_GOTHIC,
 	LOPT_FONT_FNL,
+	LOPT_CJK_FONT,
+	LOPT_TEXT_HOOK,
 	LOPT_FONT_X_SCALE,
 	LOPT_FONT_PROPORTIONAL,
 	LOPT_JOYPAD,
@@ -591,6 +604,8 @@ int main(int argc, char *argv[])
 	char *font_mincho = NULL;
 	char *font_gothic = NULL;
 	char *font_fnl = NULL;
+	char *cjk_font = NULL;
+	char *text_hook = NULL;
 	char *joypad = NULL;
 	char *savedir = NULL;
 	char *debug_info_path = NULL;
@@ -605,6 +620,8 @@ int main(int argc, char *argv[])
 			{ "font-mincho",   required_argument, 0, LOPT_FONT_MINCHO },
 			{ "font-gothic",   required_argument, 0, LOPT_FONT_GOTHIC },
 			{ "font-fnl",      required_argument, 0, LOPT_FONT_FNL },
+			{ "cjk-font",      required_argument, 0, LOPT_CJK_FONT },
+			{ "text-hook",     required_argument, 0, LOPT_TEXT_HOOK },
 			{ "font-x-scale",  required_argument, 0, LOPT_FONT_X_SCALE },
 			{ "font-proportional", no_argument,   0, LOPT_FONT_PROPORTIONAL },
 			{ "joypad",        optional_argument, 0, LOPT_JOYPAD },
@@ -652,6 +669,12 @@ int main(int argc, char *argv[])
 			break;
 		case LOPT_FONT_FNL:
 			font_fnl = optarg;
+			break;
+		case LOPT_CJK_FONT:
+			cjk_font = optarg;
+			break;
+		case LOPT_TEXT_HOOK:
+			text_hook = optarg;
 			break;
 		case LOPT_FONT_X_SCALE:
 			config.manual_text_x_scale = true;
@@ -756,6 +779,15 @@ int main(int argc, char *argv[])
 		config.font_paths[FONT_GOTHIC] = font_gothic;
 	if (font_fnl)
 		config.fnl_path = font_fnl;
+	if (cjk_font)
+		config.cjk_font_path = cjk_font;
+	if (text_hook)
+		config.text_hook_path = text_hook;
+	if (config.text_hook_path && !retrom_text_hook_is_active()) {
+		if (!retrom_text_hook_load_file(config.text_hook_path)) {
+			ERROR("Failed to load RTXTTHK1 text hook from '%s'", config.text_hook_path);
+		}
+	}
 	if (joypad) {
 		if (!strcmp(joypad, "on"))
 			config.joypad = true;

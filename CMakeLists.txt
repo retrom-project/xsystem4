@@ -91,6 +91,7 @@ target_sources(xsystem4 PRIVATE
   src/msgqueue.c
   src/page.c
   src/resume.c
+  src/retrom_text_hook.c
   src/savedata.c
   src/scene.c
   src/screenshot.c
@@ -291,7 +292,7 @@ if (EMSCRIPTEN)
     -sEXIT_RUNTIME=0
     -sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,canvas,dynamicLibraries,elementPointerLock,instantiateWasm,locateFile,mainScriptUrlOrBlob,monitorRunDependencies,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,setStatus,statusMessage,stderr,stdin,stdout,thisProgram,wasm,wasmBinary,websocket
     -sEXPORTED_RUNTIME_METHODS=FS,ENV,HEAPU8,HEAP32,UTF8ToString,stringToNewUTF8,stringToUTF8,PThread
-    -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_vm_stack_trace,_retrom_set_paused,_retrom_request_shutdown,_retrom_get_frame_count,_retrom_set_ime_compositing,_retrom_dialog_resolve,_retrom_host_request_screenshot,_retrom_host_get_screenshot_status,_retrom_host_get_screenshot_ptr,_retrom_host_get_screenshot_width,_retrom_host_get_screenshot_height,_retrom_host_free_screenshot,_retrom_content_init_shared,_retrom_content_data_ptr,_retrom_content_add_file,_retrom_save_seed_file,_retrom_set_font_bytes,_gfx_get_window_size,_gfx_get_viewport
+    -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_vm_stack_trace,_retrom_set_paused,_retrom_request_shutdown,_retrom_get_frame_count,_retrom_set_ime_compositing,_retrom_dialog_resolve,_retrom_host_request_screenshot,_retrom_host_get_screenshot_status,_retrom_host_get_screenshot_ptr,_retrom_host_get_screenshot_width,_retrom_host_get_screenshot_height,_retrom_host_free_screenshot,_retrom_content_init_shared,_retrom_content_data_ptr,_retrom_content_add_file,_retrom_save_seed_file,_retrom_set_font_bytes,_retrom_set_text_hook_bytes,_retrom_text_hook_abi,_gfx_get_window_size,_gfx_get_viewport
     --js-library=${CMAKE_CURRENT_LIST_DIR}/platform/retrom/retrom_library.js
     --embed-file=${CMAKE_CURRENT_LIST_DIR}/shaders@/shaders
   )

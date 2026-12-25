@@ -45,6 +45,8 @@ struct config {
 	char *ex_path;
 	char *fnl_path;
 	char *font_paths[2];
+	char *cjk_font_path;
+	char *text_hook_path;
 
 	bool joypad;
 	bool echo;

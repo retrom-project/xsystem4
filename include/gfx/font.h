@@ -134,6 +134,11 @@ extern bool gfx_text_advance_edges;
 void gfx_font_init(void);
 void ft_font_init(void);
 struct font *ft_font_load(const char *spec);
+struct font *ft_font_load_with_fallback(const char *primary_spec, const char *fallback_spec, bool font_priority);
+bool ft_font_file_covers_simplified_chinese(const char *spec);
+bool ft_font_get_weight_coord(struct font *font, double *out_wght);
+bool ft_font_is_using_fallback_as_primary(struct font *font);
+bool ft_font_has_fallback(struct font *font);
 struct font *fnl_font_load(struct fnl *lib, unsigned index);
 
 bool gfx_set_font(enum font_face face, unsigned int size);

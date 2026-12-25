@@ -28,6 +28,7 @@
 
 #include "gfx/gfx.h"
 #include "gfx/font.h"
+#include "retrom_text_hook.h"
 #include "vm/page.h"
 #include "sact.h"
 #include "hll.h"
@@ -234,7 +235,11 @@ static void SengokuRanceFont_SetEdgeWidth(float w)
 static float SengokuRanceFont_GetTextWidth(struct string *str)
 {
 	sr_prepare_text_style(&current_text_properties.ts);
-	return gfx_size_text(&current_text_properties.ts, str->text);
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(str->text, &owned);
+	float w = gfx_size_text(&current_text_properties.ts, render_text);
+	free(owned);
+	return w;
 }
 
 //static float SengokuRanceFont_GetCharacterWidth(int charCode);
@@ -432,15 +437,35 @@ static float sp_text_draw(struct sact_sprite *sp, struct sr_text_properties *tp,
 		gfx_init_texture_rgba(&sp->text.texture, sp->rect.w, sp->rect.h, COLOR(0, 0, 0, 0));
 	}
 
+	char *owned = NULL;
+	const char *render_text = retrom_text_hook_translate_render_cstr(text->text, &owned);
+
 	// save last char code
 	int last_char = -1;
-	for (char *p = text->text; *p; p = sjis_skip_char(p)) {
-		last_char = sjis_code(p);
+	bool in_utf8 = false;
+	for (const char *p = render_text; *p;) {
+		uint32_t cp = 0;
+		int32_t vm_char = 0;
+		const char *next = retrom_text_next_char(p, &in_utf8, &cp, &vm_char, NULL);
+		if (next == p)
+			break;
+		p = next;
+		if (cp == 0 && vm_char == 0)
+			break;
+		if (((uint32_t)vm_char & RETROM_UNICODE_CHAR_TAG) != 0) {
+			last_char = vm_char;
+		} else {
+			uint8_t b0 = (uint8_t)(vm_char & 0xFF);
+			uint8_t b1 = (uint8_t)((vm_char >> 8) & 0xFF);
+			last_char = b1 ? (((int)b0 << 8) | b1) : b0;
+		}
 	}
 	tp->last_char = last_char;
 
 	sprite_dirty(sp);
-	return gfx_render_text(&sp->text.texture, x, y, text->text, &tp->ts, false);
+	float adv = gfx_render_text(&sp->text.texture, x, y, (char *)render_text, &tp->ts, false);
+	free(owned);
+	return adv;
 }
 
 static void SengokuRanceFont_SP_TextDraw(int sp_no, struct string *text)

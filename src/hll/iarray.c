@@ -23,6 +23,7 @@
 #include "vm/heap.h"
 #include "vm/page.h"
 #include "iarray.h"
+#include "retrom_text_hook.h"
 
 /*
  * Serialization interface for various Save/Load HLL functions that write/read
@@ -79,14 +80,17 @@ void iarray_write_float(struct iarray_writer *w, float data)
 
 void iarray_write_string(struct iarray_writer *w, struct string *s)
 {
-	for (char *p = s->text; *p ;p++) {
-		if (SJIS_2BYTE(*p)) {
-			int c = (uint8_t)p[0] | ((uint8_t)p[1] << 8);
-			iarray_write(w, c);
-			p++;
-		} else {
-			iarray_write(w, *p);
-		}
+	bool in_utf8 = false;
+	for (const char *p = s->text; *p;) {
+		uint32_t cp = 0;
+		int32_t vm_char = 0;
+		const char *next = retrom_text_next_char(p, &in_utf8, &cp, &vm_char, NULL);
+		if (next == p)
+			break;
+		p = next;
+		if (cp == 0 && vm_char == 0)
+			break;
+		iarray_write(w, vm_char);
 	}
 	iarray_write(w, 0);
 }
@@ -255,7 +259,7 @@ struct string *iarray_read_string(struct iarray_reader *r)
 	int c;
 	struct string *s = make_string("", 0);
 	while ((c = iarray_read(r))) {
-		string_push_back(&s, c);
+		retrom_string_push_back(&s, c);
 	}
 	return s;
 }
